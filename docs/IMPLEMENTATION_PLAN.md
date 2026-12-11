@@ -1,3 +1,8 @@
+<p align="center">
+  <a href="IMPLEMENTATION_PLAN.md"><img src="https://img.shields.io/badge/English-Active-2563eb?style=for-the-badge" alt="English" /></a>
+  <a href="fa/IMPLEMENTATION_PLAN.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
 # Phased Implementation Plan
 
 Execute this project strictly phase by phase. Complete and verify each phase before moving to the next.

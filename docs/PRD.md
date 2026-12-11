@@ -1,3 +1,8 @@
+<p align="center">
+  <a href="PRD.md"><img src="https://img.shields.io/badge/English-Active-2563eb?style=for-the-badge" alt="English" /></a>
+  <a href="fa/PRD.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
 # Product Requirements Document (PRD): DevTwitter RAG Knowledge Assistant
 
 ## 1. Project Overview
