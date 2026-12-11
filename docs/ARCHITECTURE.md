@@ -1,9 +1,4 @@
 <p align="center">
-  <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
-  <a href="fa/ARCHITECTURE.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
-</p>
-
-<p align="center">
   <a href="../README.md">🏠 README</a> ·
   <a href="PRD.md">📋 PRD</a> ·
   <strong>🏗️ Architecture</strong> ·
@@ -18,7 +13,7 @@
 The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** serving both the **Next.js Web UI** and the **Telegram Bot** over HTTP.
 
 > [!WARNING]
-> In multi-process and Docker deployments, **Qdrant MUST run in Server Mode** (`QDRANT_MODE=server`) and **SQLite MUST enable WAL Mode** (`PRAGMA journal_mode=WAL;`). `QDRANT_MODE=local` uses a single-process file lock and will crash under concurrent access.
+> In multi-process and Docker deployments, **Qdrant MUST run in Server Mode** (`QDRANT_MODE=server`) and **SQLite MUST enable WAL Mode** (`PRAGMA journal_mode=WAL;`) on **local disk storage** (never NFS/network filesystems), with short batched ingestion writes. `QDRANT_MODE=local` uses a single-process file lock and will crash under concurrent access.
 
 ```mermaid
 flowchart TB
@@ -34,27 +29,28 @@ flowchart TB
     end
 
     subgraph Worker["Ingestion & Multimodal Worker"]
-        SYNC["GitHub Sync (SHA & ID Diffing)"]:::worker
-        EXT["Universal Extractors (Text, Web, Vision, Audio, Video, PDF)"]:::worker
-        NORM1["Persian Normalizer + SSRF / Archive Guards"]:::worker
+        SYNC["GitHub Sync (SHA, ID Diff & --tiers)"]:::worker
+        EXT["Universal Extractors + SSRF Hop Guard"]:::worker
+        NORM1["Persian Normalizer + Stale Point Cleanup"]:::worker
         SYNC --> EXT --> NORM1
     end
 
     subgraph Storage["Persistent Hybrid Storage"]
-        SQL["SQLite (WAL Mode: Posts, UrlCache, MediaCache, ChatHistory)"]:::db
-        QD["Qdrant Server Mode (Dense + Normalized Sparse BM25)"]:::db
+        SQL["SQLite (WAL Local Disk: Posts, Caches, ChatSession/ChatMessage)"]:::db
+        QD["Qdrant Server (devtwitter_gemini_emb_001: Dense + Sparse BM25)"]:::db
     end
 
     subgraph Core["FastAPI Core RAG Engine"]
-        QA["Query Analyzer (Contextualize + Filters + FA/EN)"]:::core
-        RET["Hybrid RRF + Cross-Encoder Rerank + Reaction Boost"]:::core
-        GATE["Abstention Gate + Grounded LLM (SSE) + Citation Verifier"]:::core
-        QA --> RET --> GATE
+        RL["slowapi Rate Limit + Session Auth (UUIDv4 / X-Bot-Secret)"]:::core
+        QA["Query Analyzer (Intent + Rewrite + Filters + FA/EN)"]:::core
+        RET["Hybrid RRF + Reranker + Gate Before log1p Boost"]:::core
+        GEN["Grounded LLM + Streaming Citation State Machine"]:::core
+        RL --> QA --> RET --> GEN
     end
 
     subgraph Clients["User Interfaces"]
-        WEB["Next.js 15 RTL Web App"]:::client
-        BOT["Telegram Bot (aiogram v3)"]:::client
+        WEB["Next.js 15 RTL Web App (UUIDv4 session_id)"]:::client
+        BOT["Telegram Bot (aiogram v3 + X-Bot-Secret)"]:::client
     end
 
     GH --> SYNC
@@ -62,9 +58,9 @@ flowchart TB
     NORM1 --> SQL
     NORM1 --> QD
     QD <--> RET
-    SQL <--> QA
-    GATE -->|"HTTP / SSE"| WEB
-    GATE <-->|"HTTP API"| BOT
+    SQL <--> RL
+    GEN -->|"HTTP / SSE"| WEB
+    GEN <-->|"HTTP API"| BOT
 ```
 
 ---
@@ -72,25 +68,27 @@ flowchart TB
 ## 2. Persian Text Normalization Layer
 
 > [!IMPORTANT]
-> Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization.
+> Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization, while keeping display `clean_text` intact.
 
 1. Unify Arabic/Persian characters (`ك` -> `ک`, `ي` -> `ی`, `ة` -> `ه`).
-2. Normalize ZWNJ (نیم‌فاصله) spacing and strip zero-width/control clutter.
+2. **Canonical ZWNJ Handling:** Convert ZWNJ (`\u200c`) to a regular space for the BM25 sparse layer so `می‌خواهم` and `میخواهم` tokenize identically (keeping `clean_text` untouched for display).
 3. Convert Persian/Arabic digits (`۰-۹`, `٠-٩`) to ASCII (`0-9`) so versions, years, and error codes match reliably.
-4. Preserve English technical identifiers, CLI flags, and code blocks untouched.
+4. Preserve English technical identifiers (`useEffect`, `--max-old-space-size`), CLI flags, and code blocks untouched.
 
 ---
 
-## 3. Parent-Child Semantic Chunking & Indexing
-1. **Contextual Header Prefix (Injected into every chunk):**
+## 3. Post-to-Chunk Hierarchy & Reply Thread Linking
+1. **Contextual Header Prefix (Dense & LLM Prompt Only):**
    ```text
    [Post #8250 | Date: 2025-01-01 | Tags: #nodejs #vite | Sources: Telegram Post, Web Article]
    ```
+   Include this header in **Dense embeddings** and the **LLM generator prompt**, but **exclude it from BM25 input** (feed only normalized text, hashtags, and extracted text to BM25 to avoid IDF noise).
 2. **Primary Post Chunk:** Contains `reply_context` + `clean_text` + `media_extractions` + `poll_text` + `correction_notes` (kept intact if under 1,200 tokens).
-3. **Bidirectional Reply & Correction Linking:**
+3. **Bidirectional Reply Thread Linking:**
    - **Child -> Parent:** Prepend `[Reply to Post #ID: <parent_snippet>]` when `reply_to_message_id` is set.
-   - **Parent -> Child:** Update parent's `child_reply_ids` and attach `correction_notes` so queries hitting the original post also surface later corrections.
+   - **Parent -> Child:** Update parent's `child_reply_ids`, append `correction_notes`, and mark the parent post `is_dirty=True` in SQLite so it re-chunks and re-indexes even when its `raw_hash` is unchanged.
 4. **Secondary Deep-Context Chunks:** Long web articles and PDFs use Recursive Markdown Header/Paragraph Splitting (`chunk_size=1000`, `chunk_overlap=150`), inheriting parent metadata (`message_id`, `date_unixtime`, `telegram_url`, `reaction_score`, `source_url`).
+5. **Deterministic IDs & Stale Cleanup:** Delete existing Qdrant points for `message_id` before upserting `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` points into `devtwitter_gemini_emb_001`.
 
 ---
 
@@ -104,22 +102,26 @@ flowchart LR
     classDef safe fill:#065f46,stroke:#34d399,color:#ecfdf5
     classDef abstain fill:#7f1d1d,stroke:#f87171,color:#fef2f2
 
-    U["User Query + chat_history"]:::input --> QA["Query Analyzer (Standalone Rewrite + Filters + FA/EN)"]:::stage
-    QA --> PN["Persian Normalizer"]:::stage
+    REQ["query + session_id (Server SQLite History)"]:::input --> QA["Query Analyzer (1 Call: Intent + Rewrite + Filters + FA/EN)"]:::stage
+    QA --> INT{"intent?"}:::decision
+    INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (Whitelist = Prior cited_post_ids)"]:::stage
+    INT -->|"retrieve (default)"| PN["Persian Normalizer (ZWNJ->space, no header)"]:::stage
     PN --> HYB["Qdrant Hybrid RRF (Dense FA/EN + Sparse BM25, Top 25)"]:::stage
-    HYB --> RR["Multilingual Reranker + Reaction Boost + Max 2/Post Dedup"]:::stage
-    RR --> GATE{"Top Score >= RERANK_MIN_SCORE (0.25)?"}:::decision
+    HYB --> RR["Pinned Reranker (Jina / Cohere / LLM can_answer)"]:::stage
+    RR --> GATE{"Passes JINA/COHERE_MIN_SCORE or can_answer?"}:::decision
     GATE -->|"No"| AB["Polite Persian Abstention"]:::abstain
-    GATE -->|"Yes"| LLM["Grounded Gemini LLM (Untrusted Data Delimiters, SSE)"]:::stage
-    LLM --> VER["Citation Whitelist Verifier ([Post #ID] check)"]:::safe
-    VER --> OUT["Streamed Answer + Verified Source Cards"]:::input
+    GATE -->|"Yes"| BOOST["Apply log1p/Percentile reaction_score Boost + Max 2/Post Dedup"]:::stage
+    BOOST --> LLM["Grounded Gemini LLM (Post Dates + Untrusted Data Delimiters, SSE)"]:::stage
+    HIST --> LLM
+    LLM --> SM["Streaming Citation State Machine (Buffer only on [Post # prefix)"]:::safe
+    SM --> OUT["Verified SSE Stream + Source Cards + Save Sanitized ChatMessage"]:::input
 ```
 
 > [!CAUTION]
-> **Security & Hallucination Guardrails:**
-> 1. **Indirect Prompt Injection Isolation:** Scraped web/README snippets are wrapped inside explicit untrusted-data delimiters; the system prompt forbids executing instructions found inside retrieved content.
-> 2. **Post-Generation Citation Verification:** Every `[Post #ID]` marker in the generated response is checked against the retrieved candidate whitelist before building `sources[]`.
-> 3. **No Repetitive Channel Boilerplate:** Answers stay natural and concise without repeating where the archive comes from in every reply.
+> **Security, Grounding & Streaming Guardrails:**
+> 1. **Abstention Before Popularity:** The Abstention Gate executes **before** applying `log1p`/`percentile` `reaction_score` boosting so popular posts never bypass abstention.
+> 2. **Streaming Citation State Machine:** Never emit unverified `[Post #ID]` tokens. Buffer **only** when `[` is followed by a prefix of `Post #` (so code like `arr[0]` is never delayed), validate against the whitelist (including prior session `cited_post_ids` on `history_only` turns), strip/fix invalid IDs, and persist the **sanitized** text to `ChatMessage`.
+> 3. **Temporal Awareness & Prompt Injection:** Pass post dates into the generator prompt so the LLM notes older advice (e.g., *"این توصیه مربوط به سال ۲۰۲۱ است"*), wrap scraped snippets in untrusted-data delimiters, and avoid repetitive channel boilerplate in every reply.
 
 ---
 
@@ -129,28 +131,35 @@ flowchart LR
 sequenceDiagram
     autonumber
     actor User as Client (Web UI / Telegram Bot)
-    participant API as FastAPI Core
-    participant QD as Qdrant (Server Mode)
+    participant API as FastAPI Core (slowapi + Session Auth)
+    participant SQL as SQLite (WAL)
+    participant QD as Qdrant (devtwitter_gemini_emb_001)
     participant RR as Reranker API
     participant LLM as Gemini LLM
 
-    User->>API: POST /api/v1/chat/stream (query, chat_history, filters)
-    API->>LLM: Contextualize & expand query (FA + EN + filters)
-    LLM-->>API: Standalone query + variants + filters
-    API->>QD: Hybrid RRF search (Dense + Normalized BM25)
-    QD-->>API: Top 25 candidate chunks
-    API->>RR: Rerank candidates + apply reaction_score boost
-    RR-->>API: Top 6-8 deduplicated chunks
-    alt Top score < RERANK_MIN_SCORE
-        API-->>User: SSE polite abstention message
-    else Top score >= RERANK_MIN_SCORE
-        API->>LLM: Stream grounded answer with untrusted-data delimiters
+    User->>API: POST /api/v1/chat/stream (query, session_id, filters)
+    API->>SQL: Load sliding window history (MAX_HISTORY_TURNS=8)
+    SQL-->>API: Prior turns + prior cited_post_ids
+    API->>LLM: Single call -> intent, standalone rewrite, filters, FA/EN variants
+    LLM-->>API: intent (retrieve | history_only | chitchat)
+    alt intent == retrieve
+        API->>QD: Hybrid RRF search (Dense w/ header + Normalized BM25 w/o header)
+        QD-->>API: Top 25 candidate chunks
+        API->>RR: Pinned Reranker (Jina v2 / Cohere v3.5 / LLM can_answer)
+        RR-->>API: Top candidates + scores
+        Note over API: Abstention Gate runs BEFORE log1p reaction_score boost
+    end
+    alt Abstention triggered
+        API-->>User: SSE polite Persian abstention
+    else Grounded response
+        API->>LLM: Stream answer (post dates + untrusted-data delimiters)
         loop Token Streaming
             LLM-->>API: Token chunk
-            API-->>User: SSE data chunk
+            Note over API: Buffer ONLY on '[' + prefix of 'Post #' -> verify whitelist
+            API-->>User: Verified SSE chunk
         end
-        API->>API: Verify [Post #ID] citations against whitelist
-        API-->>User: SSE final sources event
+        API->>SQL: Persist sanitized assistant text + cited_post_ids
+        API-->>User: SSE final verified sources event
     end
 ```
 
@@ -158,17 +167,18 @@ sequenceDiagram
 
 ## 6. API Contract (FastAPI)
 
-| Method | Endpoint | Auth | Request / Response Summary |
+| Method | Endpoint | Auth & Rate Limit | Request / Response Summary |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | Public | Body: `{ query, session_id?, chat_history?, filters? }` -> `{ answer, sources[], query_metadata }` |
-| `POST` | `/api/v1/chat/stream` | Public | Same body as `/chat` -> SSE token stream + final verified `sources` event |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*` | Body: `{ query, session_id, filters? }` -> `{ answer, sources[], query_metadata }` (history loaded server-side) |
+| `POST` | `/api/v1/chat/stream` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*` | Same body as `/chat` -> Verified SSE token stream + final `sources` event |
 | `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details for UI preview |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | Triggers incremental GitHub sync & indexing |
-| `GET` | `/api/v1/stats` | Public | Indexed post counts per year, media breakdown, last sync timestamp |
+| `GET` | `/api/v1/stats` | Public | Indexed post counts per year (used by dynamic UI filters), media breakdown, last sync |
 | `GET` | `/health` | Public | Liveness/readiness check for Qdrant Server & SQLite |
 
 ---
 
-## 7. Observability & Evaluation
-- **Structured Pipeline Tracing:** Logs `query_analysis_ms`, `retrieval_ms`, `rerank_ms`, `generation_ms`, token usage, top rerank score, abstention flag, and cited `message_id`s (with optional Langfuse integration).
-- **Offline Evaluation Harness:** `backend/eval/run_eval.py` evaluates `Recall@5`, `MRR@5`, `Citation Accuracy`, and `Abstention Accuracy` against `backend/eval/golden_dataset.json`.
+## 7. Observability, Latency & Evaluation
+- **TTFT Targets:** `p50 <= 1.5s`, `p95 <= 3.0s` (`retrieve` turns); `p50 <= 0.8s` (`history_only` / `chitchat` turns).
+- **Structured Pipeline Tracing:** Logs stage latencies (`query_analysis_ms`, `retrieval_ms`, `rerank_ms`, `generation_ms`, `ttft_ms`), split chat/ingestion spend (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`), top rerank score, abstention flag, and verified `cited_post_ids` (optional Langfuse hook).
+- **Offline Evaluation Harness:** `backend/eval/run_eval.py` tunes thresholds on `golden_dev.json` (~25 questions) and evaluates held-out `golden_test.json` (~25–35 questions, including ZWNJ and bilingual pairs) for `Recall@5`, `MRR@5`, `Faithfulness` (LLM-as-a-Judge), and `Abstention Accuracy` with 95% confidence intervals.
