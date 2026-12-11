@@ -1,6 +1,15 @@
 <p align="center">
   <a href="../DATA_SCHEMA.md"><img src="https://img.shields.io/badge/English-Switch-1e293b?style=for-the-badge" alt="English" /></a>
-  <a href="DATA_SCHEMA.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-2563eb?style=for-the-badge" alt="نسخه فارسی" /></a>
+  <a href="DATA_SCHEMA.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-0284c7?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
+<p align="center">
+  <a href="../../README.fa.md">🏠 README</a> ·
+  <a href="PRD.md">📋 PRD</a> ·
+  <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
+  <a href="TECH_STACK.md">⚙️ Tech Stack</a> ·
+  <strong>🗄️ Data Schema</strong> ·
+  <a href="IMPLEMENTATION_PLAN.md">🗺️ Implementation Plan</a>
 </p>
 
 <div dir="rtl">
@@ -9,13 +18,52 @@
 
 ## ۱. ساختار مخزن منبع (Source Repository Structure)
 - **GitHub Repo:** `https://github.com/DevTwitter/devtwitter-data`
-- **الگوی فایل خام:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (کشف پویا فایل‌های `.json` از طریق GitHub Contents API: `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
-- **آدرس پایهٔ مدیا (Media Base URL):** به صورت پویا از فیلد ریشهٔ `"media_domain"` در هر فایل JSON خوانده می‌شود (در حال حاضر `"https://media.dvtw.ir/"`). آدرس کامل فایل = `urljoin(media_domain, relative_path)`.
+- **الگوی فایل خام:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (کشف پویا از طریق `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
+- **آدرس پایهٔ مدیا:** به صورت پویا از فیلد `"media_domain"` (`https://media.dvtw.ir/`) خوانده می‌شود. آدرس کامل فایل = `urljoin(media_domain, relative_path)`.
 - **لوگوی رسمی کانال:** [`docs/assets/devtwitter-logo.jpg`](../assets/devtwitter-logo.jpg).
 
 ---
 
-## ۲. اسکیمای خام JSON تلگرام
+## ۲. پایپ‌لاین جامع Ingestion و Caching
+
+</div>
+
+<div dir="ltr">
+
+```mermaid
+flowchart LR
+    classDef src fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    classDef check fill:#1e293b,stroke:#f59e0b,color:#fef3c7
+    classDef ext fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
+    classDef out fill:#065f46,stroke:#34d399,color:#ecfdf5
+
+    GH["GitHub {YEAR}.json (SHA & ID diff)"]:::src --> HASH{"raw_hash changed?"}:::check
+    HASH -->|"No"| SKIP["Skip (Idempotent)"]:::out
+    HASH -->|"Yes"| B1["Rich Text + Persian Normalizer"]:::ext
+    HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Guard -> UrlCache"]:::ext
+    HASH -->|"Yes"| B3["Image/Audio/Video/PDF/ZIP + Files API -> MediaCache"]:::ext
+    HASH -->|"Yes"| B4["Bidirectional Replies & Polls"]:::ext
+    B1 & B2 & B3 & B4 --> CHUNK["Parent-Child Semantic Chunking + Header Prefix"]:::ext
+    CHUNK --> VEC["Dense (gemini-embedding-001) + Sparse (BM25)"]:::ext
+    VEC --> QD["Upsert to Qdrant + Save Posts in SQLite"]:::out
+```
+
+</div>
+
+<div dir="rtl">
+
+> [!WARNING]
+> **قوانین امنیت و پاکسازی منابع:**
+> - **محافظت SSRF:** پیش از دریافت URLهای خارجی، IPهای خصوصی، loopback، link-local و cloud metadata مسدود می‌شوند.
+> - **امنیت آرشیوها:** اعمال بررسی Path Traversal (`..`)، سقف حجم بازشده (`10MB`) و حداکثر تعداد فایل (`200`) روی `.zip` / `.tar.gz`.
+> - **پاکسازی Gemini Files API:** حذف بلافاصلهٔ فایل‌های صوتی/ویدیویی موقت پس از اتمام استخراج.
+
+---
+
+## ۳. اسکیمای خام JSON تلگرام
+
+<details>
+<summary><strong>برای مشاهدهٔ ساختار کامل پیام‌های {YEAR}.json کلیک کنید</strong></summary>
 
 </div>
 
@@ -64,26 +112,30 @@
 
 <div dir="rtl">
 
+</details>
+
 ---
 
-## ۳. پایپ‌لاین استخراج جامع محتوا (تمام انواع داده)
-هر رکورد با `type == "message"` (رکوردهای `type == "service"` نادیده گرفته می‌شوند مگر برای متادیتای پین) از طریق Extractorهای ماژولار به یک سند `EnrichedPost` تبدیل می‌شود:
+## ۴. استخراج‌گرهای جامع محتوا (تمام انواع داده)
+هر رکورد با `type == "message"` به یک سند `EnrichedPost` تبدیل می‌شود:
 
 | نوع / فیلد منبع | قانون تشخیص | استراتژی استخراج و خروجی |
 | :--- | :--- | :--- |
-| **Rich Text & Entities** | `text` / `text_entities` | بازسازی Markdown تمیز: تبدیل `pre` به بلوک کد (` ```lang `)، `code` به `` `code` ``، `text_link` به `[text](href)` و جمع‌آوری URLهای `link`/`text_link` و `#hashtag`ها در آرایه‌های متادیتا. تولید نسخهٔ نرمال‌سازی‌شدهٔ فارسی (`normalized_text`) برای ایندکس BM25. |
-| **Bidirectional Reply Threads** | `reply_to_message_id != null` | **فرزند به والد:** دریافت خلاصهٔ پیام والد از DB و افزودن `[Reply to Post #ID: <parent_snippet>]`.<br>**والد به فرزند:** به‌روزرسانی `child_reply_ids` در پست والد و افزودن خلاصهٔ اصلاحیه در `correction_notes` تا جستجو روی پست اصلی نیز اصلاحیه‌های بعدی را نشان دهد. |
-| **External Web URLs** | لینک‌های `http(s)` استخراج‌شده (غیر از `t.me/DevTwitter`) | **محافظت SSRF:** رد کردن IPهای خصوصی، loopback، link-local و metadata پیش از درخواست.<br>۱. **GitHub Repos:** دریافت توضیحات، topicها و `README.md` از GitHub API.<br>۲. **YouTube Links:** دریافت عنوان، توضیحات و رونویس (در صورت بلاک بودن IP، ثبت لاگ و عبور امن).<br>۳. **مقالات و مستندات:** خزش با `httpx` + `trafilatura` (timeout برابر 15s، حداکثر ۲۰,۰۰۰ کاراکتر Markdown تمیز؛ ثبت `status="failed"` در صفحات Cloudflare/403/JS-only). کشینگ بر اساس SHA-256 لینک نرمال‌شده. |
-| **Images** | وجود `photo` یا `mime_type` با شروع `image/` | دانلود از `media_domain + path` (رد کردن تصاویر بسیار کوچک/تزئینی زیر آستانهٔ حجمی). ارسال به Multimodal Vision API (Gemini Flash) برای استخراج: (۱) متن/کد/خطای دقیق OCR و (۲) خلاصهٔ فنی نمودار، UI یا اینفوگرافیک. |
-| **Audio & Voice** | `media_type` در `["voice_message", "audio_file"]` یا `mime_type` با شروع `audio/` | دانلود از `media_domain + file` (تا سقف `MAX_MEDIA_SIZE_MB=50`). آپلود از طریق **Gemini Files API** برای فایل‌های حجیم (و حذف بلافاصله پس از پردازش) جهت رونویسی دقیق فارسی/انگلیسی + نکات کلیدی فنی. |
-| **Video & Animations** | `media_type` در `["video_file", "animation"]` یا `mime_type` با شروع `video/` | دانلود از `media_domain + file` (سقف `MAX_MEDIA_SIZE_MB=50`). استفاده از **Gemini Files API** (با حذف پس از پردازش) برای رونویسی صدا و توصیف دموی بصری/اسکرین‌کست. |
-| **Documents & Code Files** | وجود `file` با `mime_type` (`application/pdf`, `text/*`, `application/json`, `.md`, `.py`, `.js` و ...) | - **PDF:** استخراج متن با PyMuPDF (`fitz`)؛ در صورت اسکن بودن (< 50 کاراکتر در صفحه)، fallback به Multimodal Vision API.<br>- **Text/Code/Markdown:** رمزگشایی مستقیم UTF-8.<br>- **آرشیوها (`.zip`, `.tar.gz`):** اعمال بررسی Path Traversal (`..`) و Zip Bomb (سقف بازشده 10MB و حداکثر ۲۰۰ فایل)؛ لیست ساختار دایرکتوری و استخراج `README*` / فایل‌های پیکربندی اصلی. |
-| **Polls & Structured Data** | `poll`, `location_information`, `contact_information` | قالب‌بندی سؤال نظرسنجی، گزینه‌ها و توزیع آرا در قالب Markdown خوانا. |
-| **Stickers** | `media_type == "sticker"` | استخراج `sticker_emoji` به عنوان متادیتای سبک و صرف‌نظر از پردازش سنگین Vision. |
+| **Rich Text & Entities** | `text` / `text_entities` | بازسازی Markdown (`pre`, `code`, `text_link`)، جمع‌آوری URLها و `#hashtag`ها و تولید `normalized_text` با `utils/persian.py` برای BM25. |
+| **Bidirectional Reply Threads** | `reply_to_message_id != null` | **فرزند به والد:** افزودن `[Reply to Post #ID: <parent_snippet>]`.<br>**والد به فرزند:** به‌روزرسانی `child_reply_ids` و افزودن `correction_notes` روی پست والد. |
+| **External Web URLs** | لینک‌های `http(s)` (غیر از `t.me/DevTwitter`) | بررسی SSRF -> GitHub API (`README.md` + متادیتا)، رونویس YouTube (عبور امن در صورت بلاک IP) یا `httpx` + `trafilatura` (timeout 15s، حداکثر ۲۰ هزار کاراکتر، کش با SHA-256). |
+| **Images** | `photo` یا `image/*` | دانلود از `media_domain + path` (رد کردن تصاویر بسیار کوچک/تزئینی). Gemini Flash Vision OCR (متن/کد/خطا) + خلاصهٔ فنی. |
+| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50`. آپلود با Gemini Files API (حذف پس از استخراج) جهت رونویسی دقیق FA/EN + نکات کلیدی. |
+| **Video & Animations** | `video_file`, `animation`, `video/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50`. استفاده از Gemini Files API (حذف پس از استخراج) برای رونویسی صدا و توصیف دموی بصری. |
+| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, ...) | PDF با PyMuPDF (`fitz`) و fallback به Vision در صورت `< 50` کاراکتر/صفحه؛ رمزگشایی UTF-8 برای کد/متن؛ بازبینی امن `.zip`/`.tar.gz` (`README*` و فایل‌های کانفیگ). |
+| **Polls & Stickers** | `poll`, `sticker` | قالب‌بندی سؤال، گزینه‌ها و آرا در Markdown؛ استخراج `sticker_emoji` به عنوان متادیتای سبک. |
 
 ---
 
-## ۴. اسکیمای استاندارد (Canonical Schema) در دیتابیس رابطه‌ای
+## ۵. اسکیمای استاندارد (`EnrichedPost`)
+
+<details>
+<summary><strong>برای مشاهدهٔ مدل Pydantic v2 کامل EnrichedPost کلیک کنید</strong></summary>
 
 </div>
 
@@ -122,11 +174,15 @@ class EnrichedPost(BaseModel):
 
 <div dir="rtl">
 
+</details>
+
 ---
 
-## ۵. اسکیمای حافظهٔ مکالمه (Conversational Memory Schema) در SQLite
-برای پشتیبانی از سؤالات پیگیری چندمرحله‌ای در وب و بات تلگرام:
-- **`ChatSession`:** فیلدهای `session_id` (کلید اصلی، UUID یا `tg_<chat_id>`)، `channel` (`web` | `telegram`)، `active_year_filter` (`int | None`)، `created_at` و `updated_at`.
-- **`ChatMessage`:** فیلدهای `id` (کلید اصلی)، `session_id` (کلید خارجی)، `role` (`user` | `assistant`)، `content` (`text`)، `cited_post_ids` (`JSON list[int]`) و `created_at`.
+## ۶. اسکیمای حافظهٔ مکالمه (SQLite)
+
+| جدول | ستون‌ها | کاربرد |
+| :--- | :--- | :--- |
+| **`ChatSession`** | `session_id` (PK, UUID یا `tg_<chat_id>`)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | نگهداری نشست‌های چندمرحله‌ای و فیلتر فعال کاربر |
+| **`ChatMessage`** | `id` (PK)، `session_id` (FK)، `role` (`user` \| `assistant`)، `content`، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ پیام‌های گفتگو برای بازنویسی کوئری |
 
 </div>

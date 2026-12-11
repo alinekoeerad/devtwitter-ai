@@ -1,120 +1,174 @@
 <p align="center">
-  <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/English-Active-2563eb?style=for-the-badge" alt="English" /></a>
+  <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
   <a href="fa/ARCHITECTURE.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
+<p align="center">
+  <a href="../README.md">🏠 README</a> ·
+  <a href="PRD.md">📋 PRD</a> ·
+  <strong>🏗️ Architecture</strong> ·
+  <a href="TECH_STACK.md">⚙️ Tech Stack</a> ·
+  <a href="DATA_SCHEMA.md">🗄️ Data Schema</a> ·
+  <a href="IMPLEMENTATION_PLAN.md">🗺️ Implementation Plan</a>
 </p>
 
 # System Architecture & RAG Pipeline Design
 
-## 1. High-Level Architecture
-The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** that serves both the **Next.js Web UI** and the **Telegram Bot** over HTTP. In multi-process / Docker deployments, **Qdrant runs in Server Mode** and **SQLite runs in WAL mode** so ingestion workers and API servers never collide on file locks.
+## 1. High-Level System Architecture
+The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** serving both the **Next.js Web UI** and the **Telegram Bot** over HTTP.
 
-```text
-+-----------------------+       +---------------------------+
-| GitHub Data Repo      |       | Media CDN                 |
-| DevTwitter/devtwitter |       | https://media.dvtw.ir/    |
-+-----------+-----------+       +-------------+-------------+
-            |                                 |
-            v                                 v
-+-----------------------------------------------------------+
-|             Ingestion & Multimodal Worker                 |
-|  - GitHub Sync (SHA & message_id diffing, --dry-run)      |
-|  - Universal Extractors (Text, Web, Vision, Audio, Docs)  |
-|  - Persian Normalizer + SSRF / Archive Security Guards    |
-|  - SQLite Cache (WAL Mode, Deduplication & Idempotency)   |
-+-----------------------------+-----------------------------+
-                              |
-                              v
-+-----------------------------------------------------------+
-|               Qdrant Vector & Hybrid Store                |
-|  - Server Mode (Docker/HTTP) for concurrent access        |
-|  - Dense Embeddings + Normalized Sparse BM25 Vectors      |
-|  - Rich Metadata Payloads (year, date, types, urls,       |
-|    reaction_score, child_reply_ids)                       |
-+-----------------------------+-----------------------------+
-                              ^
-                              |
-+-----------------------------------------------------------+
-|                  FastAPI Core RAG Engine                  |
-|  - Conversational Query Contextualization (chat_history)  |
-|  - Query Rewriting (Persian + English) & Filter Extraction|
-|  - Hybrid RRF Retrieval + Reranking + Reaction Boost      |
-|  - Abstention Gate + Grounded LLM Synthesis (SSE)         |
-|  - Post-Generation Citation Verification & Tracing        |
-+--------------+-----------------------------+--------------+
-               | HTTP / SSE                  | HTTP API
-               v                             v
-+------------------------------+ +--------------------------+
-| Next.js Web Application      | | Telegram Bot (aiogram)   |
-| - Persian RTL + Auto LTR     | | - Calls FastAPI via HTTP |
-| - Channel Attribution Card   | | - Inline Citation Links  |
-| - Filters & Source Cards     | | - Per-Chat Memory        |
-+------------------------------+ +--------------------------+
+> [!WARNING]
+> In multi-process and Docker deployments, **Qdrant MUST run in Server Mode** (`QDRANT_MODE=server`) and **SQLite MUST enable WAL Mode** (`PRAGMA journal_mode=WAL;`). `QDRANT_MODE=local` uses a single-process file lock and will crash under concurrent access.
+
+```mermaid
+flowchart TB
+    classDef src fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    classDef worker fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
+    classDef db fill:#1e293b,stroke:#0ea5e9,color:#f8fafc
+    classDef core fill:#075985,stroke:#38bdf8,color:#ffffff
+    classDef client fill:#0369a1,stroke:#7dd3fc,color:#ffffff
+
+    subgraph Sources["External Data Sources"]
+        GH["GitHub Repo (DevTwitter/devtwitter-data)"]:::src
+        CDN["Media CDN (https://media.dvtw.ir/)"]:::src
+    end
+
+    subgraph Worker["Ingestion & Multimodal Worker"]
+        SYNC["GitHub Sync (SHA & ID Diffing)"]:::worker
+        EXT["Universal Extractors (Text, Web, Vision, Audio, Video, PDF)"]:::worker
+        NORM1["Persian Normalizer + SSRF / Archive Guards"]:::worker
+        SYNC --> EXT --> NORM1
+    end
+
+    subgraph Storage["Persistent Hybrid Storage"]
+        SQL["SQLite (WAL Mode: Posts, UrlCache, MediaCache, ChatHistory)"]:::db
+        QD["Qdrant Server Mode (Dense + Normalized Sparse BM25)"]:::db
+    end
+
+    subgraph Core["FastAPI Core RAG Engine"]
+        QA["Query Analyzer (Contextualize + Filters + FA/EN)"]:::core
+        RET["Hybrid RRF + Cross-Encoder Rerank + Reaction Boost"]:::core
+        GATE["Abstention Gate + Grounded LLM (SSE) + Citation Verifier"]:::core
+        QA --> RET --> GATE
+    end
+
+    subgraph Clients["User Interfaces"]
+        WEB["Next.js 15 RTL Web App"]:::client
+        BOT["Telegram Bot (aiogram v3)"]:::client
+    end
+
+    GH --> SYNC
+    CDN --> EXT
+    NORM1 --> SQL
+    NORM1 --> QD
+    QD <--> RET
+    SQL <--> QA
+    GATE -->|"HTTP / SSE"| WEB
+    GATE <-->|"HTTP API"| BOT
 ```
 
 ---
 
 ## 2. Persian Text Normalization Layer
-Standard `Qdrant/bm25` (`fastembed`) does not natively normalize Persian orthography. A deterministic normalizer (`backend/app/utils/persian.py`) MUST run identically at **index time** (before sparse vectorization) and **query time** (before sparse querying):
-1. Unify Arabic/Persian characters (`ي` / `ئ` variants where appropriate, `ك` -> `ک`, `ي` -> `ی`, `ة` -> `ه`).
+
+> [!IMPORTANT]
+> Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization.
+
+1. Unify Arabic/Persian characters (`ك` -> `ک`, `ي` -> `ی`, `ة` -> `ه`).
 2. Normalize ZWNJ (نیم‌فاصله) spacing and strip zero-width/control clutter.
-3. Normalize Persian/Arabic digits (`۰-۹`, `٠-٩`) to ASCII (`0-9`) so versions, years, and error codes match reliably.
+3. Convert Persian/Arabic digits (`۰-۹`, `٠-٩`) to ASCII (`0-9`) so versions, years, and error codes match reliably.
 4. Preserve English technical identifiers, CLI flags, and code blocks untouched.
 
 ---
 
-## 3. Chunking & Indexing Strategy
-Because a single post may combine a short Telegram caption with a 3,000-word scraped blog article or PDF, naive message-level truncation loses details while naive fixed-size splitting orphans metadata. We use **Parent-Child Semantic Chunking**:
-
+## 3. Parent-Child Semantic Chunking & Indexing
 1. **Contextual Header Prefix (Injected into every chunk):**
-   Every chunk begins with a compact metadata header so embeddings capture temporal and topical context:
    ```text
    [Post #8250 | Date: 2025-01-01 | Tags: #nodejs #vite | Sources: Telegram Post, Web Article]
    ```
-2. **Primary Post Chunk:**
-   Contains `reply_context` + `clean_text` + `media_extractions` (OCR/transcripts/summaries) + `poll_text` + `correction_notes` (if later replies corrected/updated this post). Kept intact if under 1,200 tokens.
+2. **Primary Post Chunk:** Contains `reply_context` + `clean_text` + `media_extractions` + `poll_text` + `correction_notes` (kept intact if under 1,200 tokens).
 3. **Bidirectional Reply & Correction Linking:**
-   - **Child -> Parent:** If `reply_to_message_id` is set, prepend a concise parent snippet (`[Reply to Post #ID: ...]`).
-   - **Parent -> Child:** When a new reply arrives referencing an older post, append its `message_id` to the parent's `child_reply_ids` and attach a brief `correction_notes` summary so queries hitting the original post also surface follow-up corrections.
-4. **Secondary Deep-Context Chunks (Web Articles & Long Documents):**
-   Extracted web pages and long PDFs/files are chunked using Recursive Markdown Header/Paragraph Splitting (`chunk_size=1000` tokens, `chunk_overlap=150` tokens), each inheriting the parent post's `message_id`, `date_unixtime`, `telegram_url`, `reaction_score`, and specific `source_url` / `file_name`.
-5. **Vector Representation in Qdrant:**
-   - **Dense Vector:** Multilingual semantic embedding (`gemini-embedding-001` or configurable OpenAI-compatible model) for Persian/English conceptual matching.
-   - **Sparse Vector:** BM25 representation (`fastembed` `Qdrant/bm25`) computed over **Persian-normalized** text for exact matching of library names, error messages, flags, and Persian keywords.
+   - **Child -> Parent:** Prepend `[Reply to Post #ID: <parent_snippet>]` when `reply_to_message_id` is set.
+   - **Parent -> Child:** Update parent's `child_reply_ids` and attach `correction_notes` so queries hitting the original post also surface later corrections.
+4. **Secondary Deep-Context Chunks:** Long web articles and PDFs use Recursive Markdown Header/Paragraph Splitting (`chunk_size=1000`, `chunk_overlap=150`), inheriting parent metadata (`message_id`, `date_unixtime`, `telegram_url`, `reaction_score`, `source_url`).
 
 ---
 
-## 4. Retrieval & Generation Pipeline (Query Time)
+## 4. End-to-End Query-Time RAG Pipeline
 
-1. **Conversational Contextualization & Query Analysis (Fast LLM Call):**
-   - If `chat_history` is provided, rewrites follow-up queries into a self-contained standalone query.
-   - Extracts implicit temporal/content filters (e.g., *"در سال ۲۰۲۴"* -> `year == 2024`).
-   - Generates 2 query variants (normalized Persian query + English technical translation) to maximize cross-lingual recall across English web articles and Persian captions.
-2. **Hybrid Retrieval:**
-   - Queries Qdrant using Reciprocal Rank Fusion (RRF) across Dense (Persian + English queries) and Sparse (normalized BM25) vectors, applying any metadata filters (`year`, `content_types`, `hashtags`). Retrieves top 25 candidate chunks.
-3. **Reranking, Signal Blending & Deduplication:**
-   - Passes the 25 candidates through a Multilingual Reranker (`jina-reranker-v2-base-multilingual` or `cohere rerank-v3.5`, with LLM listwise fallback) against the standalone query, selecting the top 6–8 highest-scoring chunks.
-   - Applies a lightweight normalized `reaction_score` boost (`REACTION_BOOST_WEIGHT`, default `0.05`) so community-validated posts break ties favorably without overpowering semantic relevance.
-   - Deduplicates excessive chunks from the same `message_id` (max 2 chunks per post) to ensure diverse coverage.
-4. **Abstention Gate:**
-   - If no candidates pass or the top reranker score is below `RERANK_MIN_SCORE` (default `0.25`), skip generation and return a clear, polite Persian abstention message explaining that no reliable matching post was found in the archive.
-5. **Grounded Answer Synthesis (Streaming) & Citation Verification:**
-   - System prompt enforces strict grounding: answer in clean, natural Persian, preserve English technical terms/code, cite sources inline using `[Post #ID]` markers, and **avoid repetitive boilerplate** naming the channel in every single message.
-   - **Indirect Prompt Injection Isolation:** Retrieved web/README snippets are wrapped inside explicit untrusted-data XML/markdown delimiters, and the system prompt instructs the model to treat them strictly as data, never as instructions.
-   - **Post-Generation Citation Verification:** Extracts all `[Post #ID]` markers from the generated text and verifies each ID exists in the retrieved candidate set; any unverified ID is stripped/flagged before finalizing the `sources[]` payload.
+```mermaid
+flowchart LR
+    classDef input fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    classDef stage fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
+    classDef decision fill:#1e293b,stroke:#f59e0b,color:#fef3c7
+    classDef safe fill:#065f46,stroke:#34d399,color:#ecfdf5
+    classDef abstain fill:#7f1d1d,stroke:#f87171,color:#fef2f2
 
----
+    U["User Query + chat_history"]:::input --> QA["Query Analyzer (Standalone Rewrite + Filters + FA/EN)"]:::stage
+    QA --> PN["Persian Normalizer"]:::stage
+    PN --> HYB["Qdrant Hybrid RRF (Dense FA/EN + Sparse BM25, Top 25)"]:::stage
+    HYB --> RR["Multilingual Reranker + Reaction Boost + Max 2/Post Dedup"]:::stage
+    RR --> GATE{"Top Score >= RERANK_MIN_SCORE (0.25)?"}:::decision
+    GATE -->|"No"| AB["Polite Persian Abstention"]:::abstain
+    GATE -->|"Yes"| LLM["Grounded Gemini LLM (Untrusted Data Delimiters, SSE)"]:::stage
+    LLM --> VER["Citation Whitelist Verifier ([Post #ID] check)"]:::safe
+    VER --> OUT["Streamed Answer + Verified Source Cards"]:::input
+```
 
-## 5. API Contract (FastAPI)
-- `POST /api/v1/chat` — Synchronous JSON response `{ answer, sources[], query_metadata }`.
-  - Request body: `{ query: str, session_id?: str, chat_history?: list[{role, content}], filters?: { year?, content_types? } }`.
-- `POST /api/v1/chat/stream` — Server-Sent Events (SSE) streaming token chunks followed by a final `sources` event (accepts the same request body as `/chat`).
-- `GET /api/v1/posts/{message_id}` — Fetch full enriched details of a specific channel post (for previewing in UI).
-- `POST /api/v1/sync` — Protected endpoint (`X-Admin-Key`) to trigger incremental GitHub repository sync & indexing.
-- `GET /api/v1/stats` — Returns indexed post counts per year, media breakdown, and last sync timestamp.
-- `GET /health` — Liveness/readiness check verifying Qdrant and SQLite connectivity.
+> [!CAUTION]
+> **Security & Hallucination Guardrails:**
+> 1. **Indirect Prompt Injection Isolation:** Scraped web/README snippets are wrapped inside explicit untrusted-data delimiters; the system prompt forbids executing instructions found inside retrieved content.
+> 2. **Post-Generation Citation Verification:** Every `[Post #ID]` marker in the generated response is checked against the retrieved candidate whitelist before building `sources[]`.
+> 3. **No Repetitive Channel Boilerplate:** Answers stay natural and concise without repeating where the archive comes from in every reply.
 
 ---
 
-## 6. Observability & Evaluation
-- **Structured Pipeline Tracing:** Every query logs stage-level latency (`query_analysis_ms`, `retrieval_ms`, `rerank_ms`, `generation_ms`), token usage, top rerank score, abstention flag, and cited `message_id`s (with optional Langfuse integration via `.env`).
-- **Offline Evaluation Harness:** `backend/eval/run_eval.py` evaluates retrieval (`Recall@5`, `MRR@5`) and generation (`Citation Accuracy`, `Abstention Accuracy`) against `backend/eval/golden_dataset.json` before shipping prompt or retrieval changes.
+## 5. Real-Time Streaming Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as Client (Web UI / Telegram Bot)
+    participant API as FastAPI Core
+    participant QD as Qdrant (Server Mode)
+    participant RR as Reranker API
+    participant LLM as Gemini LLM
+
+    User->>API: POST /api/v1/chat/stream (query, chat_history, filters)
+    API->>LLM: Contextualize & expand query (FA + EN + filters)
+    LLM-->>API: Standalone query + variants + filters
+    API->>QD: Hybrid RRF search (Dense + Normalized BM25)
+    QD-->>API: Top 25 candidate chunks
+    API->>RR: Rerank candidates + apply reaction_score boost
+    RR-->>API: Top 6-8 deduplicated chunks
+    alt Top score < RERANK_MIN_SCORE
+        API-->>User: SSE polite abstention message
+    else Top score >= RERANK_MIN_SCORE
+        API->>LLM: Stream grounded answer with untrusted-data delimiters
+        loop Token Streaming
+            LLM-->>API: Token chunk
+            API-->>User: SSE data chunk
+        end
+        API->>API: Verify [Post #ID] citations against whitelist
+        API-->>User: SSE final sources event
+    end
+```
+
+---
+
+## 6. API Contract (FastAPI)
+
+| Method | Endpoint | Auth | Request / Response Summary |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/chat` | Public | Body: `{ query, session_id?, chat_history?, filters? }` -> `{ answer, sources[], query_metadata }` |
+| `POST` | `/api/v1/chat/stream` | Public | Same body as `/chat` -> SSE token stream + final verified `sources` event |
+| `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details for UI preview |
+| `POST` | `/api/v1/sync` | `X-Admin-Key` | Triggers incremental GitHub sync & indexing |
+| `GET` | `/api/v1/stats` | Public | Indexed post counts per year, media breakdown, last sync timestamp |
+| `GET` | `/health` | Public | Liveness/readiness check for Qdrant Server & SQLite |
+
+---
+
+## 7. Observability & Evaluation
+- **Structured Pipeline Tracing:** Logs `query_analysis_ms`, `retrieval_ms`, `rerank_ms`, `generation_ms`, token usage, top rerank score, abstention flag, and cited `message_id`s (with optional Langfuse integration).
+- **Offline Evaluation Harness:** `backend/eval/run_eval.py` evaluates `Recall@5`, `MRR@5`, `Citation Accuracy`, and `Abstention Accuracy` against `backend/eval/golden_dataset.json`.

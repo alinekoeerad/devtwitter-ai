@@ -1,31 +1,64 @@
 <p align="center">
-  <a href="README.md"><img src="https://img.shields.io/badge/English-Active-2563eb?style=for-the-badge" alt="English" /></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
   <a href="README.fa.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
 </p>
 
-# DevTwitter AI — Multimodal RAG Knowledge Assistant
+<div align="center">
+  <img src="docs/assets/devtwitter-logo.jpg" alt="DevTwitter Logo" width="130" />
+  <h1>DevTwitter AI</h1>
+  <p><strong>Multimodal, Bilingual (Persian/English) RAG Knowledge Assistant for the @DevTwitter Archive</strong></p>
 
-<p align="center">
-  <img src="docs/assets/devtwitter-logo.jpg" alt="DevTwitter Logo" width="140" />
-</p>
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.11+-0284c7?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
+    <img src="https://img.shields.io/badge/FastAPI-Async-0ea5e9?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/Qdrant-Hybrid%20Search-1e293b?style=for-the-badge" alt="Qdrant" />
+    <img src="https://img.shields.io/badge/Google-Gemini%202.5-0369a1?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Gemini" />
+    <img src="https://img.shields.io/badge/Next.js-15%20RTL-0f172a?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js" />
+    <img src="https://img.shields.io/badge/aiogram-v3%20Bot-0284c7?style=for-the-badge&logo=telegram&logoColor=white" alt="aiogram" />
+    <img src="https://img.shields.io/badge/Docker-Ready-1e293b?style=for-the-badge&logo=docker&logoColor=white" alt="Docker" />
+  </p>
+</div>
 
-An intelligent, bilingual (Persian/English), multimodal Retrieval-Augmented Generation (RAG) knowledge assistant built on the public archive of the Persian software engineering Telegram channel **"DevTwitter | توییت برنامه نویسی"** ([@DevTwitter](https://t.me/DevTwitter)), sourced from [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data).
+> [!NOTE]
+> Powered by the public archive of **"DevTwitter | توییت برنامه نویسی"** ([@DevTwitter](https://t.me/DevTwitter)) published at [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data). Attribution is presented in dedicated UI & bot sections rather than repeated in every chat reply.
 
 ---
 
-## Architecture Overview
-- **Core Backend:** FastAPI (async-first) with conversational query contextualization, bilingual Persian/English query expansion, hybrid retrieval, cross-encoder reranking, abstention gate, and grounded SSE streaming.
-- **Vector & Relational Stores:** Qdrant (Server Mode for multi-process concurrency: Dense `gemini-embedding-001` + Normalized Persian Sparse BM25) and SQLite (WAL mode) for idempotent URL/media caching and chat history.
-- **Multimodal & Web Ingestion:** Google Gemini API (Vision OCR, Audio/Voice transcription, Video analysis via Files API), PyMuPDF, `trafilatura`, GitHub API, and YouTube transcripts with SSRF and archive security guards.
-- **User Interfaces:**
-  - **Web App:** Next.js 15 + React 19 + Tailwind CSS (Persian RTL with `dir="auto"` code blocks, Source Cards, and dedicated `@DevTwitter` attribution).
-  - **Telegram Bot:** `aiogram` v3 connected to the FastAPI backend via HTTP API with inline post citation buttons.
+## Core Capabilities
+
+| Capability | Description |
+| :--- | :--- |
+| **Multimodal Deep Context** | Extracts knowledge not only from captions, but also from attached screenshots (OCR), PDFs, voice/video notes, code archives, polls, GitHub READMEs, YouTube transcripts, and web articles. |
+| **Bilingual Hybrid Search** | Combines `gemini-embedding-001` Dense vectors with Persian-normalized `Qdrant/bm25` Sparse vectors via RRF, bilingual FA/EN query expansion, and Cross-Encoder Reranking. |
+| **Bidirectional Threads & Memory** | Links `reply_to_message_id` and `child_reply_ids` / `correction_notes` bidirectionally, and supports multi-turn follow-ups via `chat_history` query contextualization. |
+| **Dual-Channel Experience** | Unified FastAPI Core serving a Next.js 15 Persian RTL Web App (SSE streaming + `dir="auto"` code + Source Cards) and an `aiogram` v3 Telegram Bot. |
 
 ---
 
-## Documentation
-- [Product Requirements Document (PRD)](docs/PRD.md)
-- [System Architecture & RAG Pipeline](docs/ARCHITECTURE.md)
-- [Tech Stack & Engineering Standards](docs/TECH_STACK.md)
-- [Data Schema & Universal Extraction](docs/DATA_SCHEMA.md)
-- [Phased Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
+## High-Level Pipeline Overview
+
+```mermaid
+flowchart LR
+    classDef src fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    classDef proc fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
+    classDef store fill:#1e293b,stroke:#0ea5e9,color:#f8fafc
+    classDef ui fill:#0369a1,stroke:#7dd3fc,color:#ffffff
+
+    GH["GitHub JSON & Media CDN"]:::src --> ING["Universal Extractors + Persian Normalizer"]:::proc
+    ING --> CACHE["SQLite Cache (WAL) + Qdrant Hybrid"]:::store
+    CACHE --> RAG["Query Analyzer + Hybrid RRF + Reranker + Gate"]:::proc
+    RAG --> WEB["Next.js 15 RTL Web UI"]:::ui
+    RAG --> BOT["Telegram Bot (aiogram v3)"]:::ui
+```
+
+---
+
+## Documentation Index
+
+| Document | Focus | Link |
+| :--- | :--- | :--- |
+| **Product Requirements (PRD)** | Use cases, branding & attribution rules, functional scope, evaluation targets | [docs/PRD.md](docs/PRD.md) |
+| **System Architecture** | Mermaid system & query-time RAG pipelines, API contract, observability | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| **Tech Stack & Standards** | Approved libraries, directory tree, concurrency rules, `.env.example` | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
+| **Data Schema & Extraction** | Telegram JSON schema, universal extractors, `EnrichedPost`, chat memory | [docs/DATA_SCHEMA.md](docs/DATA_SCHEMA.md) |
+| **Implementation Plan** | 5-phase roadmap, task checklists, verification checkpoints | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |

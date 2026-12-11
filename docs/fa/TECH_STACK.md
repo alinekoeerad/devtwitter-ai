@@ -1,6 +1,15 @@
 <p align="center">
   <a href="../TECH_STACK.md"><img src="https://img.shields.io/badge/English-Switch-1e293b?style=for-the-badge" alt="English" /></a>
-  <a href="TECH_STACK.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-2563eb?style=for-the-badge" alt="نسخه فارسی" /></a>
+  <a href="TECH_STACK.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-0284c7?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
+<p align="center">
+  <a href="../../README.fa.md">🏠 README</a> ·
+  <a href="PRD.md">📋 PRD</a> ·
+  <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
+  <strong>⚙️ Tech Stack</strong> ·
+  <a href="DATA_SCHEMA.md">🗄️ Data Schema</a> ·
+  <a href="IMPLEMENTATION_PLAN.md">🗺️ Implementation Plan</a>
 </p>
 
 <div dir="rtl">
@@ -10,26 +19,39 @@
 ## ۱. پشتهٔ فناوری مصوب (Approved Tech Stack)
 
 ### Backend و Ingestion Worker (Python 3.11+)
-- **Web Framework:** فریم‌ورک FastAPI + Uvicorn (به صورت async-first).
-- **LLM & Multimodal SDK:** کتابخانهٔ `google-genai` (اصلی، با مدل `gemini-2.5-flash` برای Vision/Audio/Video/Extraction و Query Routing، و `gemini-2.5-pro` یا `gemini-2.5-flash` برای تولید پاسخ) همراه با لایهٔ انتزاعی برای پشتیبانی از APIهای سازگار با OpenAI از طریق `.env`.
-- **Embeddings:** مدل `gemini-embedding-001` (برای Dense) + کتابخانهٔ `fastembed` (`Qdrant/bm25` برای بردارهای Sparse روی متن نرمال‌سازی‌شدهٔ فارسی).
-- **Reranking:** سرویس Jina Reranker API (`jina-reranker-v2-base-multilingual`) یا Cohere Rerank API (قابل تنظیم؛ با fallback به LLM listwise reranker در نبود کلید API).
-- **Vector Database:** دیتابیس Qdrant (`qdrant-client`).
-  - **قانون همزمانی:** در Docker و تمام محیط‌های چندپروسه‌ای استفاده از `QDRANT_MODE=server` (`http://qdrant:6333`) **الزامی** است. حالت `QDRANT_MODE=local` (`./data/qdrant`) به دلیل قفل تک‌پروسه‌ای روی فایل، فقط برای توسعهٔ تک‌پروسه‌ای محلی مجاز است.
-- **Relational Cache & State DB:** دیتابیس SQLite با SQLAlchemy 2.0 (async) + `aiosqlite` و مقداردهی اولیه با `PRAGMA journal_mode=WAL;` و `PRAGMA busy_timeout=5000;` برای ایمنی در خواندن و نوشتن هم‌زمان.
-- **Web & Document Parsing:** کتابخانه‌های `httpx` (async HTTP)، `trafilatura` (استخراج مقالات وب)، `PyMuPDF` (`fitz` برای PDF) و `youtube-transcript-api`.
-- **Telegram Bot:** فریم‌ورک `aiogram` v3.x (async) که از طریق HTTP (`BACKEND_API_URL`) با FastAPI ارتباط برقرار می‌کند و مستقیماً فایل‌های SQLite/Qdrant را باز نمی‌کند.
+
+| لایه | فناوری | نقش و نکات |
+| :--- | :--- | :--- |
+| **Web Framework** | FastAPI + Uvicorn | هستهٔ async-first برای REST و استریم SSE |
+| **LLM & Multimodal** | `google-genai` (`gemini-2.5-flash` / `pro`) | استخراج Vision/Audio/Video، مسیریابی کوئری و تولید پاسخ؛ با پشتیبانی از APIهای سازگار با OpenAI |
+| **Embeddings** | `gemini-embedding-001` + `fastembed` (`Qdrant/bm25`) | بردارهای Dense چندزبانه + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی |
+| **Reranking** | Jina Reranker v2 / Cohere Rerank v3.5 | بازرتبه‌بندی Cross-Encoder چندزبانه (با fallback به LLM در نبود کلید) |
+| **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`) برای Docker و چندپروسه‌ای |
+| **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts`، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage` |
+| **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام مقالات وب، PDF و رونویس YouTube |
+| **Telegram Bot** | `aiogram` v3.x | بات ناهمگام متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) |
 
 ### Frontend Web Application (TypeScript)
-- **Framework:** فریم‌ورک Next.js 15 (App Router) + React 19 + TypeScript.
-- **Styling & UI:** کتابخانهٔ Tailwind CSS + آیکون‌های `lucide-react`.
-- **Markdown & Code Rendering:** پکیج‌های `react-markdown` + `remark-gfm` + `rehype-highlight` (با `dir="auto"` برای هر بلوک تا متن فارسی و کدهای LTR تمیز رندر شوند).
-- **Fonts:** فونت `Vazirmatn` (از Google Fonts) برای رابط فارسی + `JetBrains Mono` برای بلوک‌های کد.
-- **برندینگ کانال:** نمایش لوگوی رسمی DevTwitter (`frontend/public/images/devtwitter-logo.jpg`) در کارت اختصاصی معرفی منبع به همراه لینک‌های `https://t.me/DevTwitter` و `https://github.com/DevTwitter/devtwitter-data`.
+
+| لایه | فناوری | نقش و نکات |
+| :--- | :--- | :--- |
+| **Framework** | Next.js 15 (App Router) + React 19 + TypeScript | رابط وب تایپ‌سیف با چیدمان کامل RTL |
+| **Styling & Icons** | Tailwind CSS + `lucide-react` | طراحی واکنش‌گرا و برچسب‌های وضعیت |
+| **Markdown & Code** | `react-markdown` + `remark-gfm` + `rehype-highlight` | اعمال `dir="auto"` روی هر بلوک برای رندر تمیز فارسی و کدهای LTR |
+| **Typography & Brand** | `Vazirmatn` + `JetBrains Mono` + `devtwitter-logo.jpg` | کارت اختصاصی معرفی `@DevTwitter` در Sidebar/Footer |
+
+> [!WARNING]
+> **قوانین همزمانی و قفل فایل:**
+> - **Qdrant:** در Docker و اجرای چندپروسه‌ای حتماً از `QDRANT_MODE=server` استفاده کنید. حالت `QDRANT_MODE=local` قفل تک‌پروسه‌ای دارد.
+> - **SQLite:** اتصال را با `PRAGMA journal_mode=WAL;` و `PRAGMA busy_timeout=5000;` مقداردهی کنید.
+> - **Telegram Bot:** همیشه از طریق HTTP (`BACKEND_API_URL`) به FastAPI متصل شود و هرگز فایل‌های محلی Qdrant/SQLite را مستقیماً باز نکند.
 
 ---
 
 ## ۲. ساختار پوشه‌های پروژه (Directory Structure)
+
+<details>
+<summary><strong>برای مشاهدهٔ درخت کامل پوشه‌های مخزن کلیک کنید</strong></summary>
 
 </div>
 
@@ -60,8 +82,8 @@ devtwitter-ai/
 │   │   │   ├── routes_posts.py        # /posts/{id} and /stats
 │   │   │   └── routes_admin.py        # /sync trigger
 │   │   ├── db/
-│   │   │   ├── sqlite.py              # SQLAlchemy models (Posts, UrlCache, MediaCache, SyncState, ChatSession, ChatMessage)
-│   │   │   └── qdrant.py              # Qdrant hybrid collection setup & search queries
+│   │   │   ├── sqlite.py              # SQLAlchemy models
+│   │   │   └── qdrant.py              # Qdrant hybrid collection setup & search
 │   │   ├── ingestion/
 │   │   │   ├── github_sync.py         # Fetches JSON list & diffs new/edited messages
 │   │   │   ├── text_parser.py         # Normalizes Telegram text & text_entities
@@ -83,21 +105,11 @@ devtwitter-ai/
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
-│   ├── public/
-│   │   └── images/
-│   │       └── devtwitter-logo.jpg
+│   ├── public/images/devtwitter-logo.jpg
 │   ├── src/
-│   │   ├── app/
-│   │   │   ├── layout.tsx             # RTL layout + Vazirmatn font
-│   │   │   └── page.tsx               # Main chat interface
-│   │   ├── components/
-│   │   │   ├── ChatWindow.tsx
-│   │   │   ├── MessageBubble.tsx      # Markdown + bidirectional RTL/LTR code rendering
-│   │   │   ├── SourceCard.tsx         # Telegram post & external URL citation cards
-│   │   │   ├── FilterSidebar.tsx      # Year & content-type filters
-│   │   │   └── ChannelAttributionCard.tsx # Dedicated @DevTwitter logo & attribution
-│   │   └── lib/
-│   │       └── api.ts                 # SSE stream consumer & typed API client
+│   │   ├── app/ (layout.tsx, page.tsx)
+│   │   ├── components/ (ChatWindow, MessageBubble, SourceCard, FilterSidebar, ChannelAttributionCard)
+│   │   └── lib/api.ts
 │   ├── package.json
 │   └── Dockerfile
 ├── .env.example
@@ -109,9 +121,24 @@ devtwitter-ai/
 
 <div dir="rtl">
 
+</details>
+
 ---
 
-## ۳. متغیرهای محیطی (`.env.example`)
+## ۳. متغیرهای محیطی
+
+| متغیر | مقدار پیش‌فرض | محدوده | کاربرد |
+| :--- | :--- | :--- | :--- |
+| `GEMINI_API_KEY` | — | الزامی | کلید Google Gemini API برای LLM، Vision، Audio، Video و Embeddings |
+| `QDRANT_MODE` | `server` | Database | حالت `server` (Docker/چندپروسه‌ای) یا `local` (فقط توسعهٔ تک‌پروسه‌ای) |
+| `RERANK_MIN_SCORE` | `0.25` | RAG Gate | حداقل امتیاز Reranker پیش از فعال شدن امتناع (Abstention) |
+| `REACTION_BOOST_WEIGHT` | `0.05` | Ranking | وزن سبک `reaction_score` به عنوان Tie-Breaker در رتبه‌بندی |
+| `MAX_MEDIA_SIZE_MB` | `50` | Ingestion | حداکثر حجم قابل دانلود برای فایل‌های صوتی/ویدیویی |
+| `MAX_DAILY_API_COST_USD` | `10.0` | Cost Control | سقف هزینهٔ روزانهٔ API در فرآیند Ingestion |
+| `BACKEND_API_URL` | `http://localhost:8000` | Bot / UI | آدرس FastAPI برای اتصال Telegram Bot و Frontend |
+
+<details>
+<summary><strong>برای مشاهدهٔ فایل کامل .env.example کلیک کنید</strong></summary>
 
 </div>
 
@@ -163,16 +190,17 @@ LANGFUSE_HOST=
 
 <div dir="rtl">
 
+</details>
+
 ---
 
 ## ۴. قوانین کدنویسی برای مهندسان و AI Agentها
-1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود. هرگز Event Loop در FastAPI را با درخواست هم‌زمان یا `time.sleep` مسدود نکنید.
-2. **Cache Before Calling External APIs:** هرگونه دریافت URL و استخراج مدیا باید ابتدا `UrlCache` / `MediaCache` را در SQLite بر اساس هش SHA-256 بررسی کند.
-3. **برابری نرمال‌سازی فارسی:** متن باید هم پیش از Indexing در BM25 و هم پیش از Query از طریق `utils/persian.py` عبور کند.
-4. **Graceful Degradation و Backoff:** هر Extractor باید در بلوک `try/except` با Exponential Backoff + Jitter برای خطاهای `429`/`5xx` قرار گیرد و در صورت شکست، `status="failed"` + `error_reason` را در SQLite ثبت کند تا بقیهٔ پیام ایندکس شود.
-5. **امنیت و پاکسازی مدیا:** پیش از دریافت URLهای خارجی، IP را در برابر SSRF بررسی کنید؛ روی آرشیوها کنترل Zip Bomb و Path Traversal اعمال کنید؛ فایل‌های موقت آپلودشده روی Gemini Files API را بلافاصله پس از استخراج حذف کنید.
-6. **Type Safety:** استفاده از Pydantic v2 دقیق در Backend و TypeScript Interfaceهای دقیق در Frontend.
-7. **عدم هاردکد کردن Secrets یا سال‌ها:** فایل‌های JSON سالانه باید به صورت پویا از مخزن GitHub کشف شوند.
-8. **پاسخ‌های تمیز و بدون تکرار:** در پاسخ‌های عادی چت، متن تکراری دربارهٔ معرفی کانال درج نکنید؛ معرفی کانال در کارت اختصاصی وب و دستورهای `/start` و `/about` در تلگرام انجام می‌شود.
+1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود؛ هرگز Event Loop مسدود نشود.
+2. **Cache First:** پیش از فراخوانی APIهای خارجی، `UrlCache` / `MediaCache` را با هش SHA-256 در SQLite بررسی کنید.
+3. **برابری نرمال‌سازی فارسی:** متن پیش از Indexing و پیش از Query دقیقاً از `utils/persian.py` عبور کند.
+4. **Graceful Degradation و Backoff:** Extractorها در `try/except` با Exponential Backoff + Jitter روی خطاهای `429`/`5xx` قرار گیرند و با ثبت `status="failed"` اجازهٔ ادامهٔ پایپ‌لاین را بدهند.
+5. **امنیت و پاکسازی:** بررسی SSRF، کنترل Zip Bomb / Path Traversal و حذف فایل‌های موقت Gemini Files API پس از استخراج انجام شود.
+6. **Type Safety و کشف پویا:** Pydantic v2 و TypeScript دقیق؛ فایل‌های JSON سالانه به صورت پویا از GitHub کشف شوند.
+7. **پاسخ‌های تمیز و بدون تکرار:** معرفی کانال فقط در کارت وب و `/start` / `/about` تلگرام قرار می‌گیرد و در هر پاسخ تکرار نمی‌شود.
 
 </div>

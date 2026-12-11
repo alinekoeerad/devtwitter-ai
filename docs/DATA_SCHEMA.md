@@ -1,20 +1,59 @@
 <p align="center">
-  <a href="DATA_SCHEMA.md"><img src="https://img.shields.io/badge/English-Active-2563eb?style=for-the-badge" alt="English" /></a>
+  <a href="DATA_SCHEMA.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
   <a href="fa/DATA_SCHEMA.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
+<p align="center">
+  <a href="../README.md">🏠 README</a> ·
+  <a href="PRD.md">📋 PRD</a> ·
+  <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
+  <a href="TECH_STACK.md">⚙️ Tech Stack</a> ·
+  <strong>🗄️ Data Schema</strong> ·
+  <a href="IMPLEMENTATION_PLAN.md">🗺️ Implementation Plan</a>
 </p>
 
 # Data Schema & Universal Content Extraction Specification
 
 ## 1. Source Repository Structure
 - **GitHub Repo:** `https://github.com/DevTwitter/devtwitter-data`
-- **Raw File Pattern:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (Discover available `.json` files dynamically via the GitHub Contents API: `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
-- **Media Base URL:** Defined dynamically per JSON file via root field `"media_domain"` (currently `"https://media.dvtw.ir/"`). Full asset URL = `urljoin(media_domain, relative_path)`.
+- **Raw File Pattern:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (discovered dynamically via `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
+- **Media Base URL:** Read dynamically per JSON file via `"media_domain"` (`https://media.dvtw.ir/`). Full asset URL = `urljoin(media_domain, relative_path)`.
 - **Official Channel Logo:** [`docs/assets/devtwitter-logo.jpg`](assets/devtwitter-logo.jpg).
 
 ---
 
-## 2. Raw Telegram JSON Schema
-Each `{YEAR}.json` file has the following structure:
+## 2. Universal Ingestion & Caching Pipeline
+
+```mermaid
+flowchart LR
+    classDef src fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    classDef check fill:#1e293b,stroke:#f59e0b,color:#fef3c7
+    classDef ext fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
+    classDef out fill:#065f46,stroke:#34d399,color:#ecfdf5
+
+    GH["GitHub {YEAR}.json (SHA & ID diff)"]:::src --> HASH{"raw_hash changed?"}:::check
+    HASH -->|"No"| SKIP["Skip (Idempotent)"]:::out
+    HASH -->|"Yes"| B1["Rich Text + Persian Normalizer"]:::ext
+    HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Guard -> UrlCache"]:::ext
+    HASH -->|"Yes"| B3["Image/Audio/Video/PDF/ZIP + Files API -> MediaCache"]:::ext
+    HASH -->|"Yes"| B4["Bidirectional Replies & Polls"]:::ext
+    B1 & B2 & B3 & B4 --> CHUNK["Parent-Child Semantic Chunking + Header Prefix"]:::ext
+    CHUNK --> VEC["Dense (gemini-embedding-001) + Sparse (BM25)"]:::ext
+    VEC --> QD["Upsert to Qdrant + Save Posts in SQLite"]:::out
+```
+
+> [!WARNING]
+> **Security & Resource Cleanup Rules:**
+> - **SSRF Guard:** Reject private, loopback, link-local, and cloud metadata IP ranges before fetching external URLs.
+> - **Archive Safety:** Enforce Path Traversal (`..`) checks, max uncompressed size (`10MB`), and max file count (`200`) on `.zip` / `.tar.gz`.
+> - **Gemini Files API Cleanup:** Always delete temporary audio/video uploads from Gemini Files API immediately after extraction.
+
+---
+
+## 3. Raw Telegram JSON Schema
+
+<details>
+<summary><strong>Click to expand Raw {YEAR}.json Message Structure</strong></summary>
 
 ```json
 {
@@ -55,26 +94,30 @@ Each `{YEAR}.json` file has the following structure:
 }
 ```
 
+</details>
+
 ---
 
-## 3. Universal Content Extraction Pipeline (All Data Types)
-Every record with `type == "message"` (ignore `type == "service"` unless pinned metadata is needed) is processed through modular extractors into a unified `EnrichedPost` document:
+## 4. Universal Content Extractors (All Data Types)
+Every record with `type == "message"` is processed into a unified `EnrichedPost` document:
 
 | Source Field / Type | Detection Rule | Extraction Strategy & Output |
 | :--- | :--- | :--- |
-| **Rich Text & Entities** | `text` / `text_entities` | Reconstruct clean Markdown: convert `pre` to fenced code blocks (` ```lang `), `code` to inline `` `code` ``, `text_link` to `[text](href)`, and collect all `link`/`text_link` URLs and `#hashtag` tags into metadata arrays. Produce a Persian-normalized copy (`normalized_text`) for BM25 indexing. |
-| **Bidirectional Reply Threads** | `reply_to_message_id != null` | **Child -> Parent:** Resolve parent message snippet from DB and prepend `[Reply to Post #ID: <parent_snippet>]`.<br>**Parent -> Child:** Update parent's `child_reply_ids` and append a brief `correction_notes` summary so queries hitting the original post also surface later corrections. |
-| **External Web URLs** | Extracted `http(s)` links (excluding `t.me/DevTwitter`) | **SSRF Guard:** Reject private/loopback/link-local/metadata IPs before fetching.<br>1. **GitHub Repos:** Fetch repo description, topics, and `README.md` via GitHub API.<br>2. **YouTube Links:** Fetch video title, description, and transcript (gracefully log and skip if IP-blocked).<br>3. **Articles / Docs:** Crawl via `httpx` + `trafilatura` (15s timeout, max 20,000 chars cleaned Markdown; gracefully record `status="failed"` on Cloudflare/403/JS-only pages). Cache by normalized URL SHA-256. |
-| **Images** | `photo` present OR `mime_type` starts with `image/` | Download from `media_domain + path` (skip tiny/decorative assets below configurable size threshold). Send to Multimodal Vision API (Gemini Flash) with prompt to extract: (1) exact OCR text/code/errors, and (2) detailed technical summary of diagrams, UI, or infographics. |
-| **Audio & Voice** | `media_type` in `["voice_message", "audio_file"]` OR `mime_type` starts with `audio/` | Download from `media_domain + file` (up to `MAX_MEDIA_SIZE_MB=50`). Upload via **Gemini Files API** for large files (and delete after processing) to get verbatim Persian/English transcription + key technical takeaways. |
-| **Video & Animations** | `media_type` in `["video_file", "animation"]` OR `mime_type` starts with `video/` | Download from `media_domain + file` (cap at `MAX_MEDIA_SIZE_MB=50`). Use **Gemini Files API** (and delete after processing) to transcribe spoken audio and describe visual demonstrations/screencasts. |
-| **Documents & Code Files** | `file` present with `mime_type` (`application/pdf`, `text/*`, `application/json`, `.md`, `.py`, `.js`, etc.) | - **PDF:** Extract text via PyMuPDF (`fitz`); if scanned/image-heavy (< 50 chars/page), fall back to Multimodal Vision API.<br>- **Text/Code/Markdown:** Decode UTF-8 directly.<br>- **Archives (`.zip`, `.tar.gz`):** Enforce Path Traversal (`..`) and Zip Bomb checks (strict max uncompressed size: 10MB, max 200 files); list directory tree and extract `README*` / primary config files. |
-| **Polls & Structured Data** | `poll`, `location_information`, `contact_information` | Format poll question, options, and vote distribution into readable Markdown text. |
-| **Stickers** | `media_type == "sticker"` | Extract `sticker_emoji` as lightweight metadata; skip heavy vision processing unless paired with text. |
+| **Rich Text & Entities** | `text` / `text_entities` | Reconstruct clean Markdown (`pre`, `code`, `text_link`), collect URLs and `#hashtags`, and produce `normalized_text` via `utils/persian.py` for BM25. |
+| **Bidirectional Reply Threads** | `reply_to_message_id != null` | **Child -> Parent:** Prepend `[Reply to Post #ID: <parent_snippet>]`.<br>**Parent -> Child:** Update parent's `child_reply_ids` and append `correction_notes`. |
+| **External Web URLs** | `http(s)` links (excl. `t.me/DevTwitter`) | SSRF guard -> GitHub API (`README.md` + metadata), YouTube transcript (graceful skip on IP block), or `httpx` + `trafilatura` (15s timeout, max 20k chars, cached by URL SHA-256). |
+| **Images** | `photo` or `image/*` | Download from `media_domain + path` (skip tiny decorative assets). Gemini Flash Vision OCR (exact text/code/errors) + technical summary. |
+| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | Download up to `MAX_MEDIA_SIZE_MB=50`. Upload via Gemini Files API (delete after extraction) for verbatim FA/EN transcription + takeaways. |
+| **Video & Animations** | `video_file`, `animation`, `video/*` | Download up to `MAX_MEDIA_SIZE_MB=50`. Gemini Files API (delete after extraction) for spoken transcript + visual demo/screencast summary. |
+| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, etc.) | PDF via PyMuPDF (`fitz`) with Vision fallback if `< 50` chars/page; UTF-8 decode for code/text; safe `.zip`/`.tar.gz` inspection (`README*` & config files). |
+| **Polls & Stickers** | `poll`, `sticker` | Format poll question, options, and votes into Markdown; extract `sticker_emoji` as lightweight metadata. |
 
 ---
 
-## 4. Normalized Canonical Schema (Stored in Relational DB & Indexed)
+## 5. Normalized Canonical Schema (`EnrichedPost`)
+
+<details>
+<summary><strong>Click to expand EnrichedPost Pydantic v2 Model</strong></summary>
 
 ```python
 class EnrichedPost(BaseModel):
@@ -105,9 +148,13 @@ class EnrichedPost(BaseModel):
     updated_at: datetime
 ```
 
+</details>
+
 ---
 
-## 5. Conversational Memory Schema (SQLite)
-To support multi-turn follow-up questions across both the Web UI and Telegram Bot:
-- **`ChatSession`:** `session_id` (PK, UUID or `tg_<chat_id>`), `channel` (`web` | `telegram`), `active_year_filter` (`int | None`), `created_at`, `updated_at`.
-- **`ChatMessage`:** `id` (PK), `session_id` (FK), `role` (`user` | `assistant`), `content` (`text`), `cited_post_ids` (`JSON list[int]`), `created_at`.
+## 6. Conversational Memory Schema (SQLite)
+
+| Table | Columns | Purpose |
+| :--- | :--- | :--- |
+| **`ChatSession`** | `session_id` (PK, UUID or `tg_<chat_id>`), `channel` (`web` \| `telegram`), `active_year_filter`, `created_at`, `updated_at` | Tracks multi-turn user sessions and active filters |
+| **`ChatMessage`** | `id` (PK), `session_id` (FK), `role` (`user` \| `assistant`), `content`, `cited_post_ids` (`JSON list[int]`), `created_at` | Stores conversation turns for query contextualization |
