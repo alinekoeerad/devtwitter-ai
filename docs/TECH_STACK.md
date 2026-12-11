@@ -1,4 +1,9 @@
 <p align="center">
+  <a href="TECH_STACK.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
+  <a href="fa/TECH_STACK.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
+</p>
+
+<p align="center">
   <a href="../README.md">🏠 README</a> ·
   <a href="PRD.md">📋 PRD</a> ·
   <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
@@ -57,6 +62,7 @@ devtwitter-ai/
 │   ├── ARCHITECTURE.md
 │   ├── TECH_STACK.md
 │   ├── IMPLEMENTATION_PLAN.md
+│   ├── fa/                            # Synchronized Persian documentation mirrors
 │   ├── assets/
 │   │   └── devtwitter-logo.jpg        # Official DevTwitter channel logo
 │   └── archive/                       # Original .docx specification files

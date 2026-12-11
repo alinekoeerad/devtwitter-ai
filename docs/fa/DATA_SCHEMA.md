@@ -25,6 +25,7 @@
 ---
 
 ## ۲. پایپ‌لاین جامع Ingestion و Caching
+فرآیند Ingestion از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع و هزینهٔ تخمینی API) و `--tiers` (مثلاً `--tiers text,web,image` در برابر `audio,video`) برای Backfill لایه‌بندی‌شده پشتیبانی می‌کند.
 
 </div>
 
@@ -37,15 +38,16 @@ flowchart LR
     classDef ext fill:#0c4a6e,stroke:#0284c7,color:#f0f9ff
     classDef out fill:#065f46,stroke:#34d399,color:#ecfdf5
 
-    GH["GitHub {YEAR}.json (SHA & ID diff)"]:::src --> HASH{"raw_hash changed?"}:::check
+    GH["GitHub {YEAR}.json (SHA & ID diff)"]:::src --> HASH{"raw_hash changed OR is_dirty?"}:::check
     HASH -->|"No"| SKIP["Skip (Idempotent)"]:::out
-    HASH -->|"Yes"| B1["Rich Text + Persian Normalizer"]:::ext
-    HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Guard -> UrlCache"]:::ext
+    HASH -->|"Yes"| B1["Rich Text + Persian Normalizer (ZWNJ->space for BM25)"]:::ext
+    HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Hop Guard -> UrlCache"]:::ext
     HASH -->|"Yes"| B3["Image/Audio/Video/PDF/ZIP + Files API -> MediaCache"]:::ext
-    HASH -->|"Yes"| B4["Bidirectional Replies & Polls"]:::ext
-    B1 & B2 & B3 & B4 --> CHUNK["Parent-Child Semantic Chunking + Header Prefix"]:::ext
-    CHUNK --> VEC["Dense (gemini-embedding-001) + Sparse (BM25)"]:::ext
-    VEC --> QD["Upsert to Qdrant + Save Posts in SQLite"]:::out
+    HASH -->|"Yes"| B4["Reply Thread (Mark Parent is_dirty=True) & Polls"]:::ext
+    B1 & B2 & B3 & B4 --> CHUNK["Post-to-Chunk Hierarchy + Contextual Header"]:::ext
+    CHUNK --> VEC["Dense (with Header) + Sparse BM25 (no Header)"]:::ext
+    VEC --> DEL["Delete Stale Qdrant Points by message_id"]:::ext
+    DEL --> QD["Upsert uuid5 Points to devtwitter_gemini_emb_001 + Batched SQLite Commit (is_dirty=False)"]:::out
 ```
 
 </div>
@@ -53,10 +55,11 @@ flowchart LR
 <div dir="rtl">
 
 > [!WARNING]
-> **قوانین امنیت و پاکسازی منابع:**
-> - **محافظت SSRF:** پیش از دریافت URLهای خارجی، IPهای خصوصی، loopback، link-local و cloud metadata مسدود می‌شوند.
+> **قوانین امنیت، همزمانی و پاکسازی منابع:**
+> - **محافظت ریدایرکت SSRF:** درخواست‌ها با `follow_redirects=False` ارسال شوند، فقط پروتکل `http`/`https` مجاز باشد و هر هاپ `Location` در ریدایرکت به صورت دستی در برابر IPهای خصوصی، loopback، link-local و cloud metadata بررسی شود.
 > - **امنیت آرشیوها:** اعمال بررسی Path Traversal (`..`)، سقف حجم بازشده (`10MB`) و حداکثر تعداد فایل (`200`) روی `.zip` / `.tar.gz`.
 > - **پاکسازی Gemini Files API:** حذف بلافاصلهٔ فایل‌های صوتی/ویدیویی موقت پس از اتمام استخراج.
+> - **انضباط SQLite WAL:** تراکنش‌های نوشتن Ingestion کوتاه و دسته‌ای (Batched) باشند تا با چت زنده تداخل `busy_timeout` ایجاد نکنند؛ SQLite WAL باید حتماً روی دیسک محلی (هرگز NFS/شبکه) قرار گیرد.
 
 ---
 
@@ -121,18 +124,20 @@ flowchart LR
 
 | نوع / فیلد منبع | قانون تشخیص | استراتژی استخراج و خروجی |
 | :--- | :--- | :--- |
-| **Rich Text & Entities** | `text` / `text_entities` | بازسازی Markdown (`pre`, `code`, `text_link`)، جمع‌آوری URLها و `#hashtag`ها و تولید `normalized_text` با `utils/persian.py` برای BM25. |
-| **Bidirectional Reply Threads** | `reply_to_message_id != null` | **فرزند به والد:** افزودن `[Reply to Post #ID: <parent_snippet>]`.<br>**والد به فرزند:** به‌روزرسانی `child_reply_ids` و افزودن `correction_notes` روی پست والد. |
-| **External Web URLs** | لینک‌های `http(s)` (غیر از `t.me/DevTwitter`) | بررسی SSRF -> GitHub API (`README.md` + متادیتا)، رونویس YouTube (عبور امن در صورت بلاک IP) یا `httpx` + `trafilatura` (timeout 15s، حداکثر ۲۰ هزار کاراکتر، کش با SHA-256). |
+| **Rich Text & Entities** | `text` / `text_entities` | بازسازی Markdown نمایشی (`clean_text`)، جمع‌آوری URLها و `#hashtag`ها و تولید `normalized_text` آمادهٔ BM25 با `utils/persian.py` (تبدیل ZWNJ به فاصله، یکسان‌سازی حروف و اعداد و حفظ شناسه‌های انگلیسی مثل `useEffect` و `--max-old-space-size`). |
+| **Reply Threads** | `reply_to_message_id != null` | **فرزند به والد:** افزودن `[Reply to Post #ID: <parent_snippet>]`.<br>**والد به فرزند:** به‌روزرسانی `child_reply_ids`، افزودن `correction_notes` و تنظیم `is_dirty=True` روی پست والد در SQLite تا حتی با ثابت ماندن `raw_hash` دوباره ایندکس شود. |
+| **External Web URLs** | لینک‌های `http(s)` (غیر از `t.me/DevTwitter`) | `follow_redirects=False` + بررسی SSRF هر هاپ (`http`/`https`) -> GitHub API (`README.md` + متادیتا)، رونویس YouTube (عبور امن در صورت بلاک IP) یا `httpx` + `trafilatura` (timeout 15s، حداکثر ۲۰ هزار کاراکتر، کش با SHA-256). |
 | **Images** | `photo` یا `image/*` | دانلود از `media_domain + path` (رد کردن تصاویر بسیار کوچک/تزئینی). Gemini Flash Vision OCR (متن/کد/خطا) + خلاصهٔ فنی. |
-| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50`. آپلود با Gemini Files API (حذف پس از استخراج) جهت رونویسی دقیق FA/EN + نکات کلیدی. |
-| **Video & Animations** | `video_file`, `animation`, `video/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50`. استفاده از Gemini Files API (حذف پس از استخراج) برای رونویسی صدا و توصیف دموی بصری. |
+| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). آپلود با Gemini Files API (حذف پس از استخراج) جهت رونویسی دقیق FA/EN + نکات کلیدی. |
+| **Video & Animations** | `video_file`, `animation`, `video/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). استفاده از Gemini Files API (حذف پس از استخراج) برای رونویسی صدا و توصیف دموی بصری. |
 | **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, ...) | PDF با PyMuPDF (`fitz`) و fallback به Vision در صورت `< 50` کاراکتر/صفحه؛ رمزگشایی UTF-8 برای کد/متن؛ بازبینی امن `.zip`/`.tar.gz` (`README*` و فایل‌های کانفیگ). |
 | **Polls & Stickers** | `poll`, `sticker` | قالب‌بندی سؤال، گزینه‌ها و آرا در Markdown؛ استخراج `sticker_emoji` به عنوان متادیتای سبک. |
 
 ---
 
-## ۵. اسکیمای استاندارد (`EnrichedPost`)
+## ۵. اسکیمای استاندارد (`EnrichedPost`) و هویت در Qdrant
+- **نام کالکشن Qdrant:** نسخهٔ مدل Embedding در نام کالکشن درج می‌شود (`QDRANT_COLLECTION_NAME=devtwitter_gemini_emb_001`) تا ارتقای مدل با Re-index تمیز همراه باشد.
+- **شناسه‌های قطعی و پاکسازی:** شناسهٔ هر نقطه به صورت `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` ساخته می‌شود. پیش از upsert چانک‌های یک پست ویرایش‌شده یا `is_dirty` (یا هنگام حذف)، تمام نقاط قبلی آن `message_id` از Qdrant حذف می‌شوند.
 
 <details>
 <summary><strong>برای مشاهدهٔ مدل Pydantic v2 کامل EnrichedPost کلیک کنید</strong></summary>
@@ -154,11 +159,11 @@ class EnrichedPost(BaseModel):
     hashtags: list[str]
     external_urls: list[str]
     content_types: list[str]         # e.g., ["text", "link", "photo", "pdf", "poll"]
-    reaction_score: int              # Sum of reaction counts (ranking boost signal)
+    reaction_score: int              # Raw reaction sum (normalized via log1p/percentile at rank time)
 
     # Extracted Text Layers
-    clean_text: str                  # Reconstructed Telegram message Markdown
-    normalized_text: str             # Persian-normalized text for BM25 indexing
+    clean_text: str                  # Reconstructed display Markdown (preserves ZWNJ)
+    normalized_text: str             # BM25-ready text (ZWNJ -> space, no contextual header)
     reply_context: str | None        # Summary of parent message if reply
     correction_notes: list[str] = [] # Brief summaries of child correction replies
     media_extractions: list[dict]    # [{type, filename, ocr_or_transcript, summary}]
@@ -167,6 +172,7 @@ class EnrichedPost(BaseModel):
 
     # Tracking & Caching
     raw_hash: str                    # SHA256 of raw message JSON to detect edits
+    is_dirty: bool = False           # Set True when child reply updates parent correction_notes
     updated_at: datetime
 ```
 
@@ -178,11 +184,12 @@ class EnrichedPost(BaseModel):
 
 ---
 
-## ۶. اسکیمای حافظهٔ مکالمه (SQLite)
+## ۶. اسکیمای حافظهٔ مکالمه (SQLite — منبع واحد حقیقت سمت سرور)
+تاریخچهٔ گفتگو **صرفاً در سمت سرور** در SQLite نگهداری و بارگذاری می‌شود (پنجرهٔ لغزان `MAX_HISTORY_TURNS=8`) و کلاینت‌های عمومی هرگز `chat_history` را در بدنهٔ درخواست ارسال نمی‌کنند.
 
 | جدول | ستون‌ها | کاربرد |
 | :--- | :--- | :--- |
-| **`ChatSession`** | `session_id` (PK, UUID یا `tg_<chat_id>`)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | نگهداری نشست‌های چندمرحله‌ای و فیلتر فعال کاربر |
-| **`ChatMessage`** | `id` (PK)، `session_id` (FK)، `role` (`user` \| `assistant`)، `content`، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ پیام‌های گفتگو برای بازنویسی کوئری |
+| **`ChatSession`** | `session_id` (PK: `UUIDv4` برای وب، `tg_<chat_id>` محافظت‌شده با `X-Bot-Secret` برای تلگرام)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | جداسازی نشست‌های وب و تلگرام؛ مسدودسازی دسترسی عمومی به شناسه‌های `tg_*` |
+| **`ChatMessage`** | `id` (PK)، `session_id` (FK)، `role` (`user` \| `assistant`)، `content` (متن **پاکسازی‌شده** پس از بررسی ارجاعات)، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ نوبت‌های تاییدشده برای Whitelist در `history_only` و بازنویسی کوئری |
 
 </div>

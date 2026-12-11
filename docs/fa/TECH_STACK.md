@@ -23,28 +23,30 @@
 | لایه | فناوری | نقش و نکات |
 | :--- | :--- | :--- |
 | **Web Framework** | FastAPI + Uvicorn | هستهٔ async-first برای REST و استریم SSE |
-| **LLM & Multimodal** | `google-genai` (`gemini-2.5-flash` / `pro`) | استخراج Vision/Audio/Video، مسیریابی کوئری و تولید پاسخ؛ با پشتیبانی از APIهای سازگار با OpenAI |
-| **Embeddings** | `gemini-embedding-001` + `fastembed` (`Qdrant/bm25`) | بردارهای Dense چندزبانه + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی |
-| **Reranking** | Jina Reranker v2 / Cohere Rerank v3.5 | بازرتبه‌بندی Cross-Encoder چندزبانه (با fallback به LLM در نبود کلید) |
-| **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`) برای Docker و چندپروسه‌ای |
-| **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts`، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage` |
-| **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام مقالات وب، PDF و رونویس YouTube |
-| **Telegram Bot** | `aiogram` v3.x | بات ناهمگام متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) |
+| **Rate Limiting** | `slowapi` | محدودیت نرخ بر اساس IP / Session روی `/api/v1/chat*` (`CHAT_RATE_LIMIT`) |
+| **LLM & Multimodal** | `google-genai` (`gemini-2.5-flash` / `pro`) | استخراج Vision/Audio/Video، مسیریابی تک‌فراخوانی Intent/Query و تولید پاسخ؛ با fallback سازگار با OpenAI |
+| **Embeddings** | `gemini-embedding-001` + `fastembed` (`Qdrant/bm25`) | بردارهای Dense چندزبانه + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی (بدون هدر متادیتا) |
+| **Reranking** | Jina (`jina-reranker-v2-base-multilingual`) / Cohere (`rerank-v3.5`) | نسخه‌های ثابت Cross-Encoder با آستانه‌های مجزا (`JINA_MIN_SCORE`, `COHERE_MIN_SCORE`)؛ fallback دودویی `can_answer: bool` با LLM |
+| **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`)، کالکشن `devtwitter_gemini_emb_001`، شناسه‌های قطعی `uuid5` |
+| **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts` (`is_dirty`)، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage` |
+| **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام همراه با بررسی هاپ ریدایرکت SSRF (`follow_redirects=False`) |
+| **Telegram Bot** | `aiogram` v3.x | بات ناهمگام متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) با هدر `X-Bot-Secret` |
+| **Testing & Eval** | `pytest`, `pytest-asyncio` | تست‌های واحد خودکار برای نرمال‌ساز فارسی، SSRF، چانکینگ/dirty-flag و ماشین حالت استریم ارجاعات |
 
 ### Frontend Web Application (TypeScript)
 
 | لایه | فناوری | نقش و نکات |
 | :--- | :--- | :--- |
-| **Framework** | Next.js 15 (App Router) + React 19 + TypeScript | رابط وب تایپ‌سیف با چیدمان کامل RTL |
+| **Framework** | Next.js 15 (App Router) + React 19 + TypeScript | رابط وب تایپ‌سیف RTL (`UUIDv4` `session_id`، فیلترهای پویا از `/api/v1/stats`) |
 | **Styling & Icons** | Tailwind CSS + `lucide-react` | طراحی واکنش‌گرا و برچسب‌های وضعیت |
-| **Markdown & Code** | `react-markdown` + `remark-gfm` + `rehype-highlight` | اعمال `dir="auto"` روی هر بلوک برای رندر تمیز فارسی و کدهای LTR |
+| **Markdown & Code** | `react-markdown` + `remark-gfm` + `rehype-highlight` | بلوک‌های `dir="auto"`؛ **مسدودسازی تگ‌های `<img>` راه‌دور دلخواه** (مجاز بودن فقط `https://media.dvtw.ir/` یا غیرفعال‌سازی) |
 | **Typography & Brand** | `Vazirmatn` + `JetBrains Mono` + `devtwitter-logo.jpg` | کارت اختصاصی معرفی `@DevTwitter` در Sidebar/Footer |
 
 > [!WARNING]
-> **قوانین همزمانی و قفل فایل:**
-> - **Qdrant:** در Docker و اجرای چندپروسه‌ای حتماً از `QDRANT_MODE=server` استفاده کنید. حالت `QDRANT_MODE=local` قفل تک‌پروسه‌ای دارد.
-> - **SQLite:** اتصال را با `PRAGMA journal_mode=WAL;` و `PRAGMA busy_timeout=5000;` مقداردهی کنید.
-> - **Telegram Bot:** همیشه از طریق HTTP (`BACKEND_API_URL`) به FastAPI متصل شود و هرگز فایل‌های محلی Qdrant/SQLite را مستقیماً باز نکند.
+> **انضباط همزمانی و ذخیره‌سازی:**
+> - **Qdrant:** از همان فاز ۱ با `QDRANT_MODE=server` از طریق `docker-compose.yml` اجرا شود. حالت `QDRANT_MODE=local` قفل تک‌پروسه‌ای دارد.
+> - **SQLite WAL:** اتصال با `PRAGMA journal_mode=WAL;` و `PRAGMA busy_timeout=5000;` فقط روی **دیسک محلی** (هرگز NFS/شبکه) مقداردهی شود و تراکنش‌های نوشتن Ingestion کوتاه و دسته‌ای باشند.
+> - **Telegram Bot:** همیشه از طریق HTTP (`BACKEND_API_URL`) با `X-Bot-Secret` به FastAPI متصل شود و فایل‌های محلی Qdrant/SQLite را مستقیماً باز نکند.
 
 ---
 
@@ -59,49 +61,56 @@
 
 ```text
 devtwitter-ai/
-├── docs/                              # Project specification documents
+├── AGENTS.md                          # Concise operational rules for AI coding agents
+├── docs/                              # Canonical specifications
 │   ├── PRD.md
 │   ├── DATA_SCHEMA.md
 │   ├── ARCHITECTURE.md
 │   ├── TECH_STACK.md
 │   ├── IMPLEMENTATION_PLAN.md
-│   ├── fa/                            # Persian documentation mirrors
+│   ├── fa/                            # Synchronized Persian documentation mirrors
 │   ├── assets/
 │   │   └── devtwitter-logo.jpg        # Official DevTwitter channel logo
 │   └── archive/                       # Original .docx specification files
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                    # FastAPI entrypoint
+│   │   ├── main.py                    # FastAPI entrypoint + slowapi middleware
 │   │   ├── config.py                  # Pydantic Settings (.env loader)
 │   │   ├── utils/
-│   │   │   ├── persian.py             # Deterministic Persian normalizer
-│   │   │   ├── security.py            # SSRF IP guard & safe archive checks
+│   │   │   ├── persian.py             # Canonical Persian normalizer (ZWNJ -> space for BM25)
+│   │   │   ├── security.py            # SSRF redirect-hop guard & safe archive checks
 │   │   │   └── retry.py               # Exponential backoff + jitter for 429/5xx
 │   │   ├── api/
-│   │   │   ├── routes_chat.py         # /chat and /chat/stream (SSE)
+│   │   │   ├── routes_chat.py         # /chat and /chat/stream (SSE, server-side history)
 │   │   │   ├── routes_posts.py        # /posts/{id} and /stats
 │   │   │   └── routes_admin.py        # /sync trigger
 │   │   ├── db/
-│   │   │   ├── sqlite.py              # SQLAlchemy models
-│   │   │   └── qdrant.py              # Qdrant hybrid collection setup & search
+│   │   │   ├── sqlite.py              # SQLAlchemy models (WAL mode)
+│   │   │   └── qdrant.py              # Qdrant hybrid collection, uuid5 IDs & stale delete
 │   │   ├── ingestion/
 │   │   │   ├── github_sync.py         # Fetches JSON list & diffs new/edited messages
 │   │   │   ├── text_parser.py         # Normalizes Telegram text & text_entities
-│   │   │   ├── web_extractor.py       # Crawls URLs, GitHub READMEs, YouTube transcripts
+│   │   │   ├── web_extractor.py       # Crawls URLs (follow_redirects=False), GitHub, YouTube
 │   │   │   ├── media_extractor.py     # Multimodal Vision, Audio, Video, PDF, Archive handlers
 │   │   │   └── pipeline.py            # Orchestrates extraction -> SQLite -> Chunking -> Qdrant
 │   │   ├── rag/
-│   │   │   ├── query_analyzer.py      # Contextualization, temporal filters & bilingual expansion
-│   │   │   ├── retriever.py           # Hybrid RRF search + Reranker + reaction boost + abstention
-│   │   │   └── generator.py           # Grounded prompt, citation verifier & streaming builder
+│   │   │   ├── query_analyzer.py      # Single-call intent routing, rewrite, filters & FA/EN
+│   │   │   ├── retriever.py           # Hybrid RRF + Pinned Reranker + Gate before log1p boost
+│   │   │   └── generator.py           # Grounded prompt, streaming citation state machine & SSE
 │   │   └── bot/
 │   │       ├── bot.py                 # aiogram v3 Telegram bot runner
-│   │       └── handlers.py            # /start, /about, /year, message Q&A, inline citations
+│   │       └── handlers.py            # /start, /about, /year, Q&A (X-Bot-Secret), inline buttons
+│   ├── tests/
+│   │   ├── test_persian.py            # ZWNJ, digits & English identifier unit tests
+│   │   ├── test_security.py           # SSRF redirect-hop & archive safety unit tests
+│   │   ├── test_chunking.py           # is_dirty, uuid5 & stale cleanup unit tests
+│   │   └── test_citation_stream.py    # Streaming citation state machine unit tests
 │   ├── eval/
-│   │   ├── golden_dataset.json        # Curated 30-50 question benchmark
-│   │   └── run_eval.py                # Retrieval & citation accuracy evaluator
+│   │   ├── golden_dev.json            # ~25 dev questions for threshold & prompt tuning
+│   │   ├── golden_test.json           # ~25-35 held-out questions (ZWNJ & bilingual pairs)
+│   │   └── run_eval.py                # Recall@5, MRR@5, Faithfulness & CI evaluator
 │   ├── scripts/
-│   │   └── run_sync.py                # CLI script for manual/cron ingestion (--dry-run support)
+│   │   └── run_sync.py                # CLI sync (--dry-run inventory, --tiers support)
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
@@ -131,10 +140,16 @@ devtwitter-ai/
 | :--- | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | — | الزامی | کلید Google Gemini API برای LLM، Vision، Audio، Video و Embeddings |
 | `QDRANT_MODE` | `server` | Database | حالت `server` (Docker/چندپروسه‌ای) یا `local` (فقط توسعهٔ تک‌پروسه‌ای) |
-| `RERANK_MIN_SCORE` | `0.25` | RAG Gate | حداقل امتیاز Reranker پیش از فعال شدن امتناع (Abstention) |
-| `REACTION_BOOST_WEIGHT` | `0.05` | Ranking | وزن سبک `reaction_score` به عنوان Tie-Breaker در رتبه‌بندی |
+| `QDRANT_COLLECTION_NAME` | `devtwitter_gemini_emb_001` | Database | نام نسخه‌دار کالکشن Qdrant متصل به مدل Embedding |
+| `JINA_MIN_SCORE` | `0.25` | RAG Gate | آستانهٔ امتناع برای `jina-reranker-v2-base-multilingual` |
+| `COHERE_MIN_SCORE` | `0.35` | RAG Gate | آستانهٔ امتناع برای Cohere `rerank-v3.5` |
+| `REACTION_BOOST_WEIGHT` | `0.05` | Ranking | وزن Tie-Breaker برای `reaction_score` (نرمال‌سازی با `log1p`/صدک، پس از گیت) |
+| `MAX_HISTORY_TURNS` | `8` | Session | پنجرهٔ لغزان نوبت‌های `ChatMessage` بارگذاری‌شده از سرور |
+| `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | هدر مشترک `X-Bot-Secret` برای احراز هویت نشست‌های `tg_<chat_id>` |
+| `CHAT_RATE_LIMIT` | `20/minute` | Security | محدودیت نرخ `slowapi` روی `/api/v1/chat*` |
+| `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای ترافیک چت زنده |
+| `MAX_DAILY_INGESTION_COST_USD` | `10.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای Ingestion و استخراج چندرسانه‌ای |
 | `MAX_MEDIA_SIZE_MB` | `50` | Ingestion | حداکثر حجم قابل دانلود برای فایل‌های صوتی/ویدیویی |
-| `MAX_DAILY_API_COST_USD` | `10.0` | Cost Control | سقف هزینهٔ روزانهٔ API در فرآیند Ingestion |
 | `BACKEND_API_URL` | `http://localhost:8000` | Bot / UI | آدرس FastAPI برای اتصال Telegram Bot و Frontend |
 
 <details>
@@ -151,34 +166,45 @@ PRIMARY_LLM_MODEL=gemini-2.5-flash
 FAST_LLM_MODEL=gemini-2.5-flash
 EMBEDDING_MODEL=gemini-embedding-001
 
-# Optional Reranker (falls back to LLM reranking if empty)
+# Optional Pinned Rerankers (falls back to LLM binary can_answer if empty)
 JINA_API_KEY=
+JINA_RERANKER_MODEL=jina-reranker-v2-base-multilingual
+JINA_MIN_SCORE=0.25
+
 COHERE_API_KEY=
+COHERE_RERANKER_MODEL=rerank-v3.5
+COHERE_MIN_SCORE=0.35
 
 # Optional GitHub Token (increases rate limit from 60 to 5000 req/hr)
 GITHUB_TOKEN=
 
 # Databases
 SQLITE_DB_PATH=./data/devtwitter.db
-QDRANT_MODE=server                 # "server" (required for Docker/multi-process) or "local" (single-process dev only)
+QDRANT_MODE=server
 QDRANT_PATH=./data/qdrant
 QDRANT_URL=http://localhost:6333
+QDRANT_COLLECTION_NAME=devtwitter_gemini_emb_001
 
-# Backend & Telegram Bot
+# Backend, Auth & Rate Limiting
 BACKEND_API_URL=http://localhost:8000
 ADMIN_API_KEY=change_me_secret_key
+BOT_INTERNAL_SECRET=change_me_bot_secret
+CHAT_RATE_LIMIT=20/minute
+MAX_HISTORY_TURNS=8
+
+# Telegram Bot
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token
 ENABLE_TELEGRAM_BOT=true
 
-# RAG Tuning & Guardrails
-RERANK_MIN_SCORE=0.25
+# RAG Tuning
 REACTION_BOOST_WEIGHT=0.05
 
-# Ingestion & Cost Controls
+# Ingestion & Split Cost Controls
 MAX_CONCURRENT_EXTRACTIONS=5
 WEB_FETCH_TIMEOUT_SECONDS=15
 MAX_MEDIA_SIZE_MB=50
-MAX_DAILY_API_COST_USD=10.0
+MAX_DAILY_CHAT_COST_USD=5.0
+MAX_DAILY_INGESTION_COST_USD=10.0
 
 # Optional Observability (Langfuse)
 LANGFUSE_PUBLIC_KEY=
@@ -196,11 +222,11 @@ LANGFUSE_HOST=
 
 ## ۴. قوانین کدنویسی برای مهندسان و AI Agentها
 1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود؛ هرگز Event Loop مسدود نشود.
-2. **Cache First:** پیش از فراخوانی APIهای خارجی، `UrlCache` / `MediaCache` را با هش SHA-256 در SQLite بررسی کنید.
-3. **برابری نرمال‌سازی فارسی:** متن پیش از Indexing و پیش از Query دقیقاً از `utils/persian.py` عبور کند.
-4. **Graceful Degradation و Backoff:** Extractorها در `try/except` با Exponential Backoff + Jitter روی خطاهای `429`/`5xx` قرار گیرند و با ثبت `status="failed"` اجازهٔ ادامهٔ پایپ‌لاین را بدهند.
-5. **امنیت و پاکسازی:** بررسی SSRF، کنترل Zip Bomb / Path Traversal و حذف فایل‌های موقت Gemini Files API پس از استخراج انجام شود.
-6. **Type Safety و کشف پویا:** Pydantic v2 و TypeScript دقیق؛ فایل‌های JSON سالانه به صورت پویا از GitHub کشف شوند.
+2. **Cache First و تراکنش‌های کوتاه WAL:** پیش از فراخوانی APIهای خارجی، `UrlCache` / `MediaCache` با SHA-256 بررسی شوند و تراکنش‌های نوشتن SQLite کوتاه و دسته‌ای باشند.
+3. **برابری فارسی و BM25:** متن پیش از Indexing و Query دقیقاً از `utils/persian.py` (تبدیل ZWNJ به فاصله برای BM25، حفظ شناسه‌های انگلیسی) عبور کند و هدر متادیتا از ورودی BM25 حذف شود.
+4. **Upsert قطعی:** پیش از upsert نقاط `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")`، تمام نقاط قبلی `message_id` در Qdrant حذف شوند.
+5. **امنیت و پاکسازی:** بررسی ریدایرکت SSRF (`follow_redirects=False` و فقط `http`/`https`)، کنترل Zip Bomb / Path Traversal، مسدودسازی `<img>` راه‌دور در `react-markdown` و حذف فوری فایل‌های آپلودشده روی Gemini Files API.
+6. **Type Safety و کشف پویا:** Pydantic v2 و TypeScript دقیق؛ کشف پویای فایل‌های JSON سالانه از GitHub و فیلترهای سال UI از `GET /api/v1/stats` (بدون هاردکد کردن سال‌ها).
 7. **پاسخ‌های تمیز و بدون تکرار:** معرفی کانال فقط در کارت وب و `/start` / `/about` تلگرام قرار می‌گیرد و در هر پاسخ تکرار نمی‌شود.
 
 </div>

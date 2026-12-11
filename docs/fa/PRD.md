@@ -39,58 +39,64 @@
 | :--- | :--- |
 | **کشف ابزار و منابع** | پرسش *"چه ابزارهایی برای مانیتورینگ Postgres یا Docker معرفی شده؟"* -> پاسخ فارسی دسته‌بندی‌شده + لینک مستقیم به `t.me/DevTwitter/<id>` و مخازن. |
 | **ترکیب کانتکست عمیق** | پاسخ به سؤالاتی که جواب آن‌ها داخل اسکرین‌شات (OCR)، PDF، ویس، ویدیو یا مقالهٔ وب / `README.md` لینک‌شده است. |
-| **فیلتر زمانی و سالانه** | جستجوی روندها در بازهٔ مشخص (مثلاً *"خلاصهٔ تغییرات مهم JS/Node.js در سال ۲۰۲۵"*). |
-| **ردیابی دوطرفهٔ Thread** | نمایش هم‌زمان کانتکست پست والد و ریپلای‌های اصلاحی بعدی (`reply_to_message_id` و `child_reply_ids`). |
-| **دقت دوزبانه و فنی** | پشتیبانی روان از فارسی، فینگلیش و شناسه‌های دقیق انگلیسی (نام کتابخانه‌ها، فلگ‌های CLI و کدهای خطا). |
-| **مکالمات چندمرحله‌ای** | پشتیبانی از سؤالات پیگیری (*"کدش رو به TypeScript بنویس"*) با زمینه‌سازی روی `chat_history`. |
+| **فیلتر زمانی و سالانه** | جستجوی روندها در بازهٔ مشخص (مثلاً *"خلاصهٔ تغییرات مهم JS/Node.js در سال ۲۰۲۵"*) همراه با ذکر بافت زمانی برای توصیه‌های قدیمی‌تر (مثلاً *"این توصیه مربوط به سال ۲۰۲۱ است"*). |
+| **ردیابی Reply Thread** | نمایش هم‌زمان کانتکست پست والد و ریپلای‌های اصلاحی بعدی (`reply_to_message_id` و `child_reply_ids`) از طریق ایندکس مجدد با `is_dirty`. |
+| **دقت دوزبانه و فنی** | پشتیبانی روان از فارسی (شامل حالت‌های نیم‌فاصله مثل `می‌خواهم/میخواهم`)، فینگلیش و شناسه‌های دقیق انگلیسی (`useEffect`, `--max-old-space-size`). |
+| **مکالمات چندمرحله‌ای** | پشتیبانی از سؤالات پیگیری (*"کدش رو به TypeScript بنویس"*) با تاریخچهٔ سمت سرور `ChatSession` / `ChatMessage` (`MAX_HISTORY_TURNS=8`). |
 
 ---
 
 ## ۴. نیازمندی‌های عملکردی (Functional Requirements)
 
 ### ۴.۱ دریافت داده و استخراج جامع محتوا
-- **همگام‌سازی خودکار با GitHub:** کشف پویا و دریافت فایل‌های JSON سالانه (`2020.json` تا `2026.json+`) از `DevTwitter/devtwitter-data` با تشخیص تغییر SHA و پیام‌های جدید/ویرایش‌شده.
+- **همگام‌سازی خودکار و Layered Backfill:** کشف پویا و دریافت فایل‌های JSON سالانه از `DevTwitter/devtwitter-data` با تشخیص SHA، به‌روزرسانی تدریجی، گزارش کامل موجودی مدیا در `--dry-run` (تعداد، مجموع MB هر نوع و برآورد هزینهٔ API) و فلگ `--tiers` (`text,web,image` در برابر `audio,video`) تا استخراج سنگین صوت/ویدیو هدفمند اجرا شود.
+- **Dirty-Flag و پاکسازی چانک‌های قدیمی:** هنگام دریافت ریپلای جدید، پست والد در SQLite با `is_dirty=True` علامت‌گذاری می‌شود تا حتی بدون تغییر `raw_hash` با `correction_notes` دوباره چانک و ایندکس شود. پیش از upsert نقاط قطعی `uuid5` برای پست‌های ویرایش‌شده یا `is_dirty`، تمام نقاط قبلی آن `message_id` در Qdrant حذف می‌شوند.
 - **پردازش جامع پیوست‌ها و لینک‌ها:** استخراج و نرمال‌سازی:
-  - متن غنی و بلوک‌های کد (`text` / `text_entities`) با نرمال‌سازی قطعی فارسی (`utils/persian.py`).
-  - زنجیرهٔ ریپلای دوطرفه (`reply_to_message_id`، `child_reply_ids`، `correction_notes`) و `forwarded_from`.
-  - لینک‌های وب خارجی (مقالات با `trafilatura`، `README.md` مخازن GitHub و رونویس YouTube).
+  - متن غنی و بلوک‌های کد (`text` / `text_entities`) با نرمال‌سازی استاندارد فارسی (`utils/persian.py`: تبدیل ZWNJ به فاصله برای BM25 ضمن حفظ `clean_text` و شناسه‌های انگلیسی).
+  - **Reply Thread** دوطرفه (`reply_to_message_id`، `child_reply_ids`، `correction_notes`) و `forwarded_from`.
+  - لینک‌های وب خارجی (مقالات با `trafilatura`، `README.md` مخازن GitHub و رونویس YouTube) با بررسی دستی هاپ‌های ریدایرکت SSRF (`follow_redirects=False`).
   - تصاویر (`photo`, `image/*`) با Multimodal Vision/OCR.
-  - صوت/ویس (`voice_message`, `audio_file`) و ویدیو/انیمیشن (`video_file`, `animation`) با Gemini Files API.
+  - صوت/ویس (`voice_message`, `audio_file`) و ویدیو/انیمیشن (`video_file`, `animation`) با Gemini Files API (حذف بلافاصله پس از استخراج).
   - اسناد و آرشیوها (PDF با PyMuPDF + fallback به Vision، کد/متن UTF-8، بازبینی امن `.zip`/`.tar.gz`).
-  - المان‌های تعاملی (نتایج `poll` و `reactions`).
+  - المان‌های تعاملی (نتایج `poll` و `reactions` نرمال‌سازی‌شده با `log1p` یا صدک سالانه).
 
 ### ۴.۲ موتور RAG و کیفیت بازیابی
-- **بازنویسی مکالمه‌محور کوئری:** بازنویسی سؤالات پیگیری با `chat_history` به کوئری مستقل پیش از جستجو.
-- **Hybrid Search + Reranking:** ترکیب Dense (`gemini-embedding-001`) و Sparse (`Qdrant/bm25` روی متن نرمال‌سازی‌شدهٔ فارسی) با RRF، فیلتر متادیتا (`year`, `content_types`, `hashtags`)، Reranker چندزبانه و وزن سبک `reaction_score`.
-- **گیت امتناع (Abstention Gate):** امتناع محترمانه به فارسی وقتی امتیاز برترین نتیجه کمتر از `RERANK_MIN_SCORE` باشد تا از توهم جلوگیری شود.
-- **ارجاعات قابل راستی‌آزمایی:** تایید تمام `[Post #ID]`ها در برابر لیست کاندیداهای بازیابی‌شده پیش از ساخت Source Cards و دکمه‌های تلگرام.
+- **مسیریابی نیت (Intent Routing) و زمینه‌سازی تک‌فراخوانی:** ماژول `query_analyzer.py` در یک فراخوانی ساختاریافته LLM، هم‌زمان `intent` (`retrieve` | `history_only` | `chitchat`؛ با پیش‌فرض `retrieve` در موارد مبهم مثل *"یه مثال دیگه بزن"*), بازنویسی مستقل، فیلترها و معادل‌های FA/EN را تولید می‌کند.
+- **Hybrid Search + Reranking:** ترکیب Dense (`gemini-embedding-001`) و Sparse (`Qdrant/bm25` بدون هدر `[Post #ID | Date | Sources...]`) با RRF، فیلتر متادیتا (`year`, `content_types`, `hashtags`)، Reranker نسخه‌ثابت‌شده (`jina-reranker-v2-base-multilingual` یا `rerank-v3.5`، یا ارزیابی دودویی `can_answer: bool` در fallback).
+- **گیت امتناع پیش از بوست محبوبیت:** گیت امتناع (`JINA_MIN_SCORE` / `COHERE_MIN_SCORE` / `can_answer`) **پیش از** اعمال وزن `reaction_score` (نرمال‌سازی‌شده با `log1p`) اجرا می‌شود تا محبوبیت باعث دور زدن امتناع نشود.
+- **ماشین حالت استریم ارجاعات (Streaming Citation State Machine):** هرگز توکن تاییدنشدهٔ `[Post #ID]` ارسال نشود. بافر SSE **فقط** زمانی فعال می‌شود که `[` با پیشوند `Post #` همراه باشد (بنابراین `arr[0]` هرگز تاخیر نمی‌خورد)؛ شناسه‌ها با Whitelist (شامل `cited_post_ids` نوبت‌های قبل در حالت `history_only`) بررسی، موارد نامعتبر حذف/اصلاح و متن **پاکسازی‌شده** در `ChatMessage` ذخیره می‌شوند.
 
 ### ۴.۳ رابط‌های کاربری دوکاناله
-- **وب‌اپلیکیشن (رابط اصلی):** چیدمان RTL فارسی (`dir="rtl"`)، بلوک‌های کد `dir="auto"`، استریم SSE، فیلترهای سال/نوع محتوا، Source Cards و `ChannelAttributionCard.tsx`.
-- **Telegram Bot:** مبتنی بر `aiogram` v3 متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`)، حافظهٔ هر چت، دستورهای `/start`، `/about`، `/year <YYYY>`، `/stats`، `/sync` (ادمین) و دکمه‌های Inline.
+- **وب‌اپلیکیشن (رابط اصلی):** چیدمان RTL فارسی (`dir="rtl"`)، بلوک‌های کد `dir="auto"`، استریم SSE با `session_id` غیرقابل حدس `UUIDv4` (بدون ارسال `chat_history` در بدنهٔ درخواست)، فیلترهای پویای سال از `GET /api/v1/stats`، فیلتر نوع محتوا، Source Cards، کامپوننت `ChannelAttributionCard.tsx` و مسدودسازی `<img>`های راه‌دور در `react-markdown` (مجاز بودن فقط `https://media.dvtw.ir/` یا غیرفعال‌سازی کامل).
+- **Telegram Bot:** مبتنی بر `aiogram` v3 متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) با هدر داخلی `X-Bot-Secret` (`BOT_INTERNAL_SECRET`) برای نشست‌های `tg_<chat_id>`، دستورهای `/start`، `/about`، `/year <YYYY>`، `/stats`، `/sync` (ادمین) و دکمه‌های Inline.
 
 ---
 
 ## ۵. ارزیابی و استاندارد کیفیت (Evaluation & Quality Bar)
 
 > [!TIP]
-> پیش از تنظیم پارامترهای Retrieval یا پرامپت‌ها، یک **Golden Evaluation Dataset** (`backend/eval/golden_dataset.json` با ۳۰ تا ۵۰ سؤال) شامل متن، OCR، لینک وب، صوت/ویدیو، مکالمهٔ پیگیری و موارد خارج از آرشیو نگهداری و اجرا شود.
+> مجموعهٔ ارزیابی در `backend/eval/` به دو بخش تقسیم می‌شود:
+> - **`golden_dev.json`** (~۲۵ سؤال) برای تنظیم آستانه‌ها، وزن‌های RRF و پرامپت‌ها.
+> - **`golden_test.json`** (~۲۵ تا ۳۵ سؤال نگهداشته‌شده، شامل حالت‌های ZWNJ مثل `می‌خواهم/میخواهم` و جفت‌های دوزبانه مثل `داکر/Docker`) همراه با گزارش **بازهٔ اطمینان ۹۵٪ (95% CI)** روی گیت ~۳۰ سؤالی.
+> - **تست‌های واحد خودکار `pytest`** معیار `Citation ID Validity == 1.00`، نرمال‌سازی فارسی، بررسی هاپ‌های SSRF و `is_dirty` را تضمین می‌کنند.
 
 | متریک | هدف | محدوده |
 | :--- | :--- | :--- |
-| `Recall@5` | `>= 0.85` | بازیابی Hybrid RRF + Reranker روی سؤالات طلایی |
+| `Recall@5` | `>= 0.85` | بازیابی Hybrid RRF + Reranker روی `golden_test.json` |
 | `MRR@5` | `>= 0.70` | دقت رتبه‌بندی پست مرتبط اصلی |
-| `Citation Accuracy` | `1.00` | صفر ارجاع ساختگی `[Post #ID]` (تاییدشده با Whitelist) |
+| `Faithfulness` | `>= 0.90` | ارزیابی LLM-as-a-Judge نسبت به کانتکست بازیابی‌شده |
 | `Abstention Accuracy` | `>= 0.90` | امتناع صحیح در پرسش‌های خارج از آرشیو |
+| `Citation ID Validity` | `1.00` | تضمین‌شده توسط تست‌های واحد `pytest` روی ماشین حالت استریم |
 
 ---
 
 ## ۶. نیازمندی‌های غیرعملکردی
 
 > [!CAUTION]
-> **کنترل‌های امنیت، هزینه و همزمانی:**
-> - **Idempotency:** کش کردن تمام URLها و مدیاها در SQLite (`WAL Mode`) با هش SHA-256؛ پشتیبانی از `--dry-run` و سقف `MAX_DAILY_API_COST_USD`.
-> - **تحمل خطا:** Exponential Backoff + Jitter در خطاهای `429`/`5xx`؛ ثبت `status="failed"` روی لینک‌های خراب/403 بدون توقف پایپ‌لاین.
-> - **امنیت:** مسدودسازی SSRF، کنترل Zip Bomb / Path Traversal و ایزوله‌سازی Indirect Prompt Injection.
+> **کنترل‌های تاخیر، امنیت، هزینه و همزمانی:**
+> - **اهداف TTFT:** در حالت `retrieve` برابر `p50 <= 1.5s` و `p95 <= 3.0s`؛ در حالت `history_only` / `chitchat` برابر `p50 <= 0.8s`.
+> - **امنیت نشست و API:** تاریخچه فقط سمت سرور (`MAX_HISTORY_TURNS=8`)؛ مسدود بودن دسترسی عمومی به نشست‌های `tg_*`؛ محدودیت نرخ `slowapi` (`CHAT_RATE_LIMIT=20/minute`)؛ سقف هزینهٔ روزانهٔ جداگانه (`MAX_DAILY_CHAT_COST_USD` و `MAX_DAILY_INGESTION_COST_USD`).
+> - **انضباط SQLite WAL:** الزام به دیسک محلی (هرگز NFS/فایل‌سیستم شبکه‌ای) با تراکنش‌های کوتاه و دسته‌ای (Batched).
+> - **تحمل خطا و امنیت:** Exponential Backoff + Jitter در `429`/`5xx`؛ بررسی ریدایرکت‌های SSRF با `follow_redirects=False` (فقط `http`/`https`)؛ کنترل Zip Bomb / Path Traversal؛ ایزوله‌سازی Indirect Prompt Injection و مسدودسازی `<img>` در Frontend.
 
 </div>

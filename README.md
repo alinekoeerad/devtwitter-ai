@@ -28,10 +28,10 @@
 
 | Capability | Description |
 | :--- | :--- |
-| **Multimodal Deep Context** | Extracts knowledge not only from captions, but also from attached screenshots (OCR), PDFs, voice/video notes, code archives, polls, GitHub READMEs, YouTube transcripts, and web articles. |
-| **Bilingual Hybrid Search** | Combines `gemini-embedding-001` Dense vectors with Persian-normalized `Qdrant/bm25` Sparse vectors via RRF, bilingual FA/EN query expansion, and Cross-Encoder Reranking. |
-| **Bidirectional Threads & Memory** | Links `reply_to_message_id` and `child_reply_ids` / `correction_notes` bidirectionally, and supports multi-turn follow-ups via `chat_history` query contextualization. |
-| **Dual-Channel Experience** | Unified FastAPI Core serving a Next.js 15 Persian RTL Web App (SSE streaming + `dir="auto"` code + Source Cards) and an `aiogram` v3 Telegram Bot. |
+| **Multimodal Deep Context** | Extracts knowledge from captions, screenshots (OCR), PDFs, voice/video notes, code archives, polls, GitHub READMEs, YouTube transcripts, and web articles (with SSRF redirect-hop guards). |
+| **Bilingual Hybrid Search** | Combines `gemini-embedding-001` Dense vectors with Persian-normalized `Qdrant/bm25` Sparse vectors via RRF, single-call Intent Routing (`retrieve` \| `history_only` \| `chitchat`), and calibrated Cross-Encoder Reranking. |
+| **Reply Threads & Server Sessions** | Links `reply_to_message_id` and `child_reply_ids` / `is_dirty` bidirectionally; persists multi-turn sessions strictly server-side (`UUIDv4` for Web, `X-Bot-Secret` for Telegram) with `slowapi` rate limiting. |
+| **Verified Streaming & Dual-Channel UI** | Streaming Citation State Machine prevents unverified `[Post #ID]` leaks; serves a Next.js 15 Persian RTL Web App (dynamic stats filters + `<img>` guard) and an `aiogram` v3 Telegram Bot. |
 
 ---
 
@@ -44,11 +44,11 @@ flowchart LR
     classDef store fill:#1e293b,stroke:#0ea5e9,color:#f8fafc
     classDef ui fill:#0369a1,stroke:#7dd3fc,color:#ffffff
 
-    GH["GitHub JSON & Media CDN"]:::src --> ING["Universal Extractors + Persian Normalizer"]:::proc
-    ING --> CACHE["SQLite Cache (WAL) + Qdrant Hybrid"]:::store
-    CACHE --> RAG["Query Analyzer + Hybrid RRF + Reranker + Gate"]:::proc
-    RAG --> WEB["Next.js 15 RTL Web UI"]:::ui
-    RAG --> BOT["Telegram Bot (aiogram v3)"]:::ui
+    GH["GitHub JSON & Media CDN"]:::src --> ING["Universal Extractors + SSRF Guard + Persian Normalizer"]:::proc
+    ING --> CACHE["SQLite (WAL) + Qdrant Server (devtwitter_gemini_emb_001)"]:::store
+    CACHE --> RAG["Intent Router + Hybrid RRF + Rerank Gate + Citation Stream Guard"]:::proc
+    RAG --> WEB["Next.js 15 RTL Web UI (UUIDv4)"]:::ui
+    RAG --> BOT["Telegram Bot (aiogram v3 + X-Bot-Secret)"]:::ui
 ```
 
 ---
@@ -61,4 +61,5 @@ flowchart LR
 | **System Architecture** | Mermaid system & query-time RAG pipelines, API contract, observability | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | **Tech Stack & Standards** | Approved libraries, directory tree, concurrency rules, `.env.example` | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
 | **Data Schema & Extraction** | Telegram JSON schema, universal extractors, `EnrichedPost`, chat memory | [docs/DATA_SCHEMA.md](docs/DATA_SCHEMA.md) |
-| **Implementation Plan** | 5-phase roadmap, task checklists, verification checkpoints | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
+| **Implementation Plan** | 5-phase roadmap, unit tests, corpus backfill & verification checkpoints | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
+| **Agent Engineering Guide** | Non-negotiable invariants, security constraints & execution order | [AGENTS.md](AGENTS.md) |

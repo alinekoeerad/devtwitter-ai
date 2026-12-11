@@ -30,10 +30,10 @@
 
 | قابلیت | توضیحات |
 | :--- | :--- |
-| **کانتکست عمیق Multimodal** | استخراج دانش نه تنها از متن کپشن، بلکه از اسکرین‌شات‌ها (OCR)، PDFها، پیام‌های صوتی و ویدیویی، آرشیوهای کد، Pollها، `README.md` مخازن GitHub، رونویس YouTube و مقالات وب. |
-| **Hybrid Search دوزبانه** | ترکیب بردارهای Dense (`gemini-embedding-001`) با بردارهای Sparse (`Qdrant/bm25`) روی متن نرمال‌سازی‌شدهٔ فارسی از طریق RRF، بسط کوئری FA/EN و Cross-Encoder Reranking. |
-| **Thread دوطرفه و حافظهٔ مکالمه** | اتصال دوطرفهٔ `reply_to_message_id` و `child_reply_ids` / `correction_notes` و پشتیبانی از سؤالات پیگیری با Query Contextualization روی `chat_history`. |
-| **تجربهٔ دوکاناله (Dual-Channel)** | هستهٔ یکپارچهٔ FastAPI برای وب‌اپلیکیشن Next.js 15 RTL (استریم SSE + کدهای `dir="auto"` + Source Cards) و Telegram Bot مبتنی بر `aiogram` v3. |
+| **کانتکست عمیق Multimodal** | استخراج دانش از کپشن، اسکرین‌شات‌ها (OCR)، PDFها، پیام‌های صوتی/ویدیویی، آرشیوهای کد، Pollها، `README.md` مخازن GitHub، رونویس YouTube و مقالات وب (با محافظت هاپ ریدایرکت SSRF). |
+| **Hybrid Search دوزبانه** | ترکیب Dense (`gemini-embedding-001`) و Sparse (`Qdrant/bm25`) روی متن نرمال‌سازی‌شدهٔ فارسی با RRF، مسیریابی نیت تک‌فراخوانی (`retrieve` \| `history_only` \| `chitchat`) و Cross-Encoder Reranking کالیبره‌شده. |
+| **Reply Thread و نشست‌های سمت سرور** | اتصال دوطرفهٔ `reply_to_message_id` و `child_reply_ids` / `is_dirty`؛ نگهداری تاریخچه صرفاً سمت سرور (`UUIDv4` برای وب، `X-Bot-Secret` برای تلگرام) با محدودیت نرخ `slowapi`. |
+| **استریم تاییدشده و رابط دوکاناله** | ماشین حالت استریم ارجاعات از نشت `[Post #ID]` جعلی جلوگیری می‌کند؛ شامل وب‌اپلیکیشن Next.js 15 RTL (فیلتر پویا و مسدودسازی `<img>`) و Telegram Bot (`aiogram` v3). |
 
 ---
 
@@ -50,11 +50,11 @@ flowchart LR
     classDef store fill:#1e293b,stroke:#0ea5e9,color:#f8fafc
     classDef ui fill:#0369a1,stroke:#7dd3fc,color:#ffffff
 
-    GH["GitHub JSON & Media CDN"]:::src --> ING["Universal Extractors + Persian Normalizer"]:::proc
-    ING --> CACHE["SQLite Cache (WAL) + Qdrant Hybrid"]:::store
-    CACHE --> RAG["Query Analyzer + Hybrid RRF + Reranker + Gate"]:::proc
-    RAG --> WEB["Next.js 15 RTL Web UI"]:::ui
-    RAG --> BOT["Telegram Bot (aiogram v3)"]:::ui
+    GH["GitHub JSON & Media CDN"]:::src --> ING["Universal Extractors + SSRF Guard + Persian Normalizer"]:::proc
+    ING --> CACHE["SQLite (WAL) + Qdrant Server (devtwitter_gemini_emb_001)"]:::store
+    CACHE --> RAG["Intent Router + Hybrid RRF + Rerank Gate + Citation Stream Guard"]:::proc
+    RAG --> WEB["Next.js 15 RTL Web UI (UUIDv4)"]:::ui
+    RAG --> BOT["Telegram Bot (aiogram v3 + X-Bot-Secret)"]:::ui
 ```
 
 </div>
@@ -71,6 +71,7 @@ flowchart LR
 | **معماری سیستم (Architecture)** | نمودارهای Mermaid سیستم و پایپ‌لاین RAG، قرارداد API، مشاهده‌پذیری | [docs/fa/ARCHITECTURE.md](docs/fa/ARCHITECTURE.md) |
 | **پشتهٔ فناوری (Tech Stack)** | کتابخانه‌های مصوب، ساختار پوشه‌ها، قوانین همزمانی، `.env.example` | [docs/fa/TECH_STACK.md](docs/fa/TECH_STACK.md) |
 | **اسکیمای داده (Data Schema)** | اسکیمای JSON تلگرام، استخراج‌گرهای جامع، `EnrichedPost`، حافظهٔ گفتگو | [docs/fa/DATA_SCHEMA.md](docs/fa/DATA_SCHEMA.md) |
-| **برنامهٔ اجرایی (Implementation Plan)** | نقشهٔ راه ۵ فازی، چک‌لیست تسک‌ها و گیت‌های راستی‌آزمایی | [docs/fa/IMPLEMENTATION_PLAN.md](docs/fa/IMPLEMENTATION_PLAN.md) |
+| **برنامهٔ اجرایی (Implementation Plan)** | نقشهٔ راه ۵ فازی، تست‌های واحد، Corpus Backfill و گیت‌های راستی‌آزمایی | [docs/fa/IMPLEMENTATION_PLAN.md](docs/fa/IMPLEMENTATION_PLAN.md) |
+| **راهنمای مهندسی Agentها** | اصول تغییرناپذیر معماری، محدودیت‌های امنیتی و ترتیب اجرای فازها | [AGENTS.md](AGENTS.md) |
 
 </div>
