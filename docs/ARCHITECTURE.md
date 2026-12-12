@@ -1,9 +1,4 @@
 <p align="center">
-  <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
-  <a href="fa/ARCHITECTURE.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
-</p>
-
-<p align="center">
   <a href="../README.md">🏠 README</a> ·
   <a href="PRD.md">📋 PRD</a> ·
   <strong>🏗️ Architecture</strong> ·
@@ -15,7 +10,7 @@
 # System Architecture & RAG Pipeline Design
 
 ## 1. High-Level System Architecture
-The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** serving both the **Next.js Web UI** and the **Telegram Bot** over HTTP.
+The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** serving both the **Next.js Web UI** and the **Telegram Bot** over HTTP. Embeddings run **locally on CPU at zero API cost** via `fastembed` (`intfloat/multilingual-e5-large` + `Qdrant/bm25`), while LLM/multimodal layers support Gemini Flash and OpenAI-compatible free-tier providers (Groq, OpenRouter `:free`) alongside an optional offline Kaggle/Colab GPU backfill loop.
 
 > [!WARNING]
 > In multi-process and Docker deployments, **Qdrant MUST run in Server Mode** (`QDRANT_MODE=server`) and **SQLite MUST enable WAL Mode** (`PRAGMA journal_mode=WAL;`) on **local disk storage** (never NFS/network filesystems), with short batched ingestion writes. `QDRANT_MODE=local` uses a single-process file lock and will crash under concurrent access.
@@ -31,24 +26,25 @@ flowchart TB
     subgraph Sources["External Data Sources"]
         GH["GitHub Repo (DevTwitter/devtwitter-data)"]:::src
         CDN["Media CDN (https://media.dvtw.ir/)"]:::src
+        GPU["Optional Offline GPU (Kaggle/Colab: faster-whisper + Qwen2.5-VL)"]:::src
     end
 
-    subgraph Worker["Ingestion & Multimodal Worker"]
-        SYNC["GitHub Sync (SHA, ID Diff & --tiers)"]:::worker
-        EXT["Universal Extractors + SSRF Hop Guard"]:::worker
-        NORM1["Persian Normalizer + Stale Point Cleanup"]:::worker
-        SYNC --> EXT --> NORM1
+    subgraph Worker["Ingestion & Local Embedding Worker"]
+        SYNC["GitHub Sync (SHA, ID Diff, --tiers & Smart Filter)"]:::worker
+        EXT["Web/Doc Extractors + SSRF Hop Guard + Incremental Multimodal"]:::worker
+        EMB["Local fastembed (E5-Large passage_embed + BM25) + Stale Cleanup"]:::worker
+        SYNC --> EXT --> EMB
     end
 
     subgraph Storage["Persistent Hybrid Storage"]
         SQL["SQLite (WAL Local Disk: Posts, Caches, ChatSession/ChatMessage)"]:::db
-        QD["Qdrant Server (devtwitter_gemini_emb_001: Dense + Sparse BM25)"]:::db
+        QD["Qdrant Server (devtwitter_multilingual_e5_large: Dense + BM25)"]:::db
     end
 
     subgraph Core["FastAPI Core RAG Engine"]
         RL["slowapi Rate Limit + Session Auth (UUIDv4 / X-Bot-Secret)"]:::core
-        QA["Query Analyzer (Intent + Rewrite + Filters + FA/EN)"]:::core
-        RET["Hybrid RRF + Reranker + Gate Before log1p Boost"]:::core
+        QA["Query Analyzer (Provider-Agnostic LLM: Intent + Rewrite + FA/EN)"]:::core
+        RET["Local query_embed + Hybrid RRF + Reranker + Gate Before Boost"]:::core
         GEN["Grounded LLM + Streaming Citation State Machine"]:::core
         RL --> QA --> RET --> GEN
     end
@@ -60,8 +56,9 @@ flowchart TB
 
     GH --> SYNC
     CDN --> EXT
-    NORM1 --> SQL
-    NORM1 --> QD
+    GPU <-->|"media_cache_io.py (JSONL)"| SQL
+    EMB --> SQL
+    EMB --> QD
     QD <--> RET
     SQL <--> RL
     GEN -->|"HTTP / SSE"| WEB
@@ -70,10 +67,11 @@ flowchart TB
 
 ---
 
-## 2. Persian Text Normalization Layer
+## 2. Persian Text Normalization & Local E5 Embeddings
 
 > [!IMPORTANT]
-> Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization, while keeping display `clean_text` intact.
+> - **BM25 Normalization Parity:** Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization, while keeping display `clean_text` intact.
+> - **E5 Prefix Discipline:** `intfloat/multilingual-e5-large` requires distinct prefixes. Always use `fastembed`'s `passage_embed(...)` at index time and `query_embed(...)` at query time.
 
 1. Unify Arabic/Persian characters (`ك` -> `ک`, `ي` -> `ی`, `ة` -> `ه`).
 2. **Canonical ZWNJ Handling:** Convert ZWNJ (`\u200c`) to a regular space for the BM25 sparse layer so `می‌خواهم` and `میخواهم` tokenize identically (keeping `clean_text` untouched for display).
@@ -87,13 +85,13 @@ flowchart TB
    ```text
    [Post #8250 | Date: 2025-01-01 | Tags: #nodejs #vite | Sources: Telegram Post, Web Article]
    ```
-   Include this header in **Dense embeddings** and the **LLM generator prompt**, but **exclude it from BM25 input** (feed only normalized text, hashtags, and extracted text to BM25 to avoid IDF noise).
+   Include this header in **Dense embeddings** (`passage_embed`) and the **LLM generator prompt**, but **exclude it from BM25 input** (feed only normalized text, hashtags, and extracted text to BM25 to avoid IDF noise).
 2. **Primary Post Chunk:** Contains `reply_context` + `clean_text` + `media_extractions` + `poll_text` + `correction_notes` (kept intact if under 1,200 tokens).
 3. **Bidirectional Reply Thread Linking:**
    - **Child -> Parent:** Prepend `[Reply to Post #ID: <parent_snippet>]` when `reply_to_message_id` is set.
    - **Parent -> Child:** Update parent's `child_reply_ids`, append `correction_notes`, and mark the parent post `is_dirty=True` in SQLite so it re-chunks and re-indexes even when its `raw_hash` is unchanged.
 4. **Secondary Deep-Context Chunks:** Long web articles and PDFs use Recursive Markdown Header/Paragraph Splitting (`chunk_size=1000`, `chunk_overlap=150`), inheriting parent metadata (`message_id`, `date_unixtime`, `telegram_url`, `reaction_score`, `source_url`).
-5. **Deterministic IDs & Stale Cleanup:** Delete existing Qdrant points for `message_id` before upserting `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` points into `devtwitter_gemini_emb_001`.
+5. **Deterministic IDs & Stale Cleanup:** Delete existing Qdrant points for `message_id` before upserting `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` points into `devtwitter_multilingual_e5_large`.
 
 ---
 
@@ -110,13 +108,13 @@ flowchart LR
     REQ["query + session_id (Server SQLite History)"]:::input --> QA["Query Analyzer (1 Call: Intent + Rewrite + Filters + FA/EN)"]:::stage
     QA --> INT{"intent?"}:::decision
     INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (Whitelist = Prior cited_post_ids)"]:::stage
-    INT -->|"retrieve (default)"| PN["Persian Normalizer (ZWNJ->space, no header)"]:::stage
+    INT -->|"retrieve (default)"| PN["Local query_embed (E5-Large) + Persian Normalizer (BM25)"]:::stage
     PN --> HYB["Qdrant Hybrid RRF (Dense FA/EN + Sparse BM25, Top 25)"]:::stage
     HYB --> RR["Pinned Reranker (Jina / Cohere / LLM can_answer)"]:::stage
     RR --> GATE{"Passes JINA/COHERE_MIN_SCORE or can_answer?"}:::decision
     GATE -->|"No"| AB["Polite Persian Abstention"]:::abstain
     GATE -->|"Yes"| BOOST["Apply log1p/Percentile reaction_score Boost + Max 2/Post Dedup"]:::stage
-    BOOST --> LLM["Grounded Gemini LLM (Post Dates + Untrusted Data Delimiters, SSE)"]:::stage
+    BOOST --> LLM["Provider-Agnostic Grounded LLM (Dates + Untrusted Delimiters, SSE)"]:::stage
     HIST --> LLM
     LLM --> SM["Streaming Citation State Machine (Buffer only on [Post # prefix)"]:::safe
     SM --> OUT["Verified SSE Stream + Source Cards + Save Sanitized ChatMessage"]:::input
@@ -138,9 +136,9 @@ sequenceDiagram
     actor User as Client (Web UI / Telegram Bot)
     participant API as FastAPI Core (slowapi + Session Auth)
     participant SQL as SQLite (WAL)
-    participant QD as Qdrant (devtwitter_gemini_emb_001)
+    participant QD as Qdrant (devtwitter_multilingual_e5_large)
     participant RR as Reranker API
-    participant LLM as Gemini LLM
+    participant LLM as LLM Provider (Gemini / OpenAI-Compat)
 
     User->>API: POST /api/v1/chat/stream (query, session_id, filters)
     API->>SQL: Load sliding window history (MAX_HISTORY_TURNS=8)
@@ -148,7 +146,7 @@ sequenceDiagram
     API->>LLM: Single call -> intent, standalone rewrite, filters, FA/EN variants
     LLM-->>API: intent (retrieve | history_only | chitchat)
     alt intent == retrieve
-        API->>QD: Hybrid RRF search (Dense w/ header + Normalized BM25 w/o header)
+        API->>QD: Hybrid RRF search (Local query_embed E5 + Normalized BM25)
         QD-->>API: Top 25 candidate chunks
         API->>RR: Pinned Reranker (Jina v2 / Cohere v3.5 / LLM can_answer)
         RR-->>API: Top candidates + scores

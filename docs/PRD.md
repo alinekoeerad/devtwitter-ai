@@ -1,9 +1,4 @@
 <p align="center">
-  <a href="PRD.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
-  <a href="fa/PRD.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
-</p>
-
-<p align="center">
   <a href="../README.md">🏠 README</a> ·
   <strong>📋 PRD</strong> ·
   <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
@@ -17,7 +12,7 @@
 ## 1. Project Overview
 DevTwitter RAG is an intelligent, multimodal Retrieval-Augmented Generation (RAG) system built on top of the public archive of the Persian software engineering Telegram channel **"DevTwitter | توییت برنامه نویسی"** (`@DevTwitter`).
 
-Yearly chat exports are published as JSON files in [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data), with media assets hosted under `https://media.dvtw.ir/`. The goal is to transform years of unstructured channel posts into a searchable, conversational knowledge base accessible via both a **Modern RTL Web Application** and a **Telegram Bot**.
+Yearly chat exports are published as JSON files in [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data), with media assets hosted under `https://media.dvtw.ir/`. The goal is to transform years of unstructured channel posts into a searchable, conversational knowledge base accessible via both a **Modern RTL Web Application** and a **Telegram Bot**, while remaining **zero-cost for embeddings** and **resilient to free-tier API rate limits**.
 
 ---
 
@@ -46,21 +41,28 @@ Yearly chat exports are published as JSON files in [`DevTwitter/devtwitter-data`
 
 ## 4. Functional Requirements
 
-### 4.1 Data Ingestion & Universal Context Extraction
-- **Automated GitHub Sync & Layered Backfill:** Dynamically discover and fetch yearly JSON files from `DevTwitter/devtwitter-data` with SHA diffing, incremental message updates, `--dry-run` full media inventory (item counts, total MB per media type, estimated API cost), and `--tiers` (`text,web,image` vs. `audio,video`) so heavy audio/video extraction runs intentionally.
-- **Dirty-Flag & Stale Cleanup:** When a new child reply arrives, mark the parent post `is_dirty=True` in SQLite so `correction_notes` trigger re-chunking and re-indexing even when `raw_hash` is unchanged. Delete stale Qdrant points for `message_id` before upserting deterministic `uuid5` points.
-- **Universal Attachment & Link Processing:** Extract and normalize:
+### 4.1 Data Ingestion, Smart Filtering & Offline GPU Backfill
+- **Automated GitHub Sync & Layered Backfill:** Dynamically discover and fetch yearly JSON files from `DevTwitter/devtwitter-data` with SHA diffing, incremental message updates, `--dry-run` full media inventory (item counts, total MB per media type, **filtered vs. actionable counts**, and estimated API cost), `--tiers` (`text,web` for zero-cost backfill, then `image`, then `audio,video`), and `--limit`.
+- **Zero-Cost Local Embeddings:** Compute Dense vectors locally on CPU via `fastembed` (`intfloat/multilingual-e5-large`, using `passage_embed` at index time and `query_embed` at query time) alongside `Qdrant/bm25` sparse vectors—incurring **zero** embedding API cost or TPM rate limits.
+- **Offline GPU Media Backfill (Kaggle/Colab) & Ongoing Sync:**
+  - `backend/scripts/media_cache_io.py` supports `--export-pending media_manifest.jsonl` and `--import-cache media_cache.jsonl` (marking affected posts `is_dirty=True` for Qdrant re-indexing).
+  - An optional standalone GPU worker (`backend/scripts/offline_media_worker.py`) processes historical media on free Kaggle/Colab GPUs (`faster-whisper` `large-v3-turbo` for audio/video soundtracks + `Qwen2.5-VL-7B-Instruct` 4-bit for images & 2–3 video keyframes).
+  - Ongoing incremental updates (daily/weekly new posts) use free-tier cloud APIs (`google-genai` Gemini Flash by default, or Groq Whisper / OpenAI-compatible providers via `.env`).
+- **Smart Media Pre-Filtering & Lightweight Video Strategy:**
+  - Skip `animation` (GIFs) and `sticker` media from heavy multimodal processing by default (`SKIP_ANIMATIONS=true`), retaining lightweight metadata only.
+  - Prioritize Vision/OCR for images with short captions or no external article links (`IMAGE_OCR_MAX_CAPTION_CHARS=300`, `SKIP_BANNER_IMAGES_WITH_LINKS=true`).
+  - For videos, default to extracting the audio track (`ffmpeg` -> speech transcription) + 2–3 sampled keyframes (`VIDEO_EXTRACT_MODE=audio_keyframes`) rather than uploading raw 50MB video files unless explicitly enabled.
+- **Dirty-Flag & Stale Cleanup:** When a new child reply arrives (or offline `MediaCache` is imported), mark the parent post `is_dirty=True` in SQLite so `correction_notes` / new media trigger re-chunking and re-indexing even when `raw_hash` is unchanged. Delete stale Qdrant points for `message_id` before upserting deterministic `uuid5` points into `devtwitter_multilingual_e5_large`.
+- **Universal Attachment & Link Processing:**
   - Rich text & code blocks (`text` / `text_entities`) with canonical Persian normalization (`utils/persian.py` converting ZWNJ to space for BM25 while preserving display `clean_text` and English identifiers).
   - Bidirectional **Reply Threads** (`reply_to_message_id`, `child_reply_ids`, `correction_notes`) and `forwarded_from`.
   - External URLs (articles via `trafilatura`, GitHub READMEs, YouTube transcripts) with manual SSRF redirect-hop validation (`follow_redirects=False`).
-  - Images (`photo`, `image/*`) via Multimodal Vision/OCR.
-  - Audio & Voice (`voice_message`, `audio_file`) and Video/Animations (`video_file`, `animation`) via Gemini Files API (with immediate post-extraction deletion).
-  - Documents & Archives (PDF via PyMuPDF + Vision fallback, UTF-8 code/text, safe `.zip`/`.tar.gz` inspection).
-  - Interactive elements (`poll` results and `reactions` normalized with `log1p` / within-year percentile).
+  - Documents & Archives (PDF via PyMuPDF + Vision fallback, UTF-8 code/text, safe `.zip`/`.tar.gz` inspection) and interactive `poll` / `reactions` (normalized with `log1p` / within-year percentile).
 
 ### 4.2 RAG Engine & Retrieval Quality
+- **Provider-Agnostic LLM Layer:** Support `google-genai` (Gemini Flash) as default alongside OpenAI-compatible free-tier providers (e.g., Groq, OpenRouter `:free` models) via `.env` for query analysis and answer synthesis.
 - **Single-Call Intent Routing & Contextualization:** `query_analyzer.py` outputs `intent` (`retrieve` | `history_only` | `chitchat`), standalone rewrite, metadata filters, and FA/EN variants in one structured LLM call (defaulting to `retrieve` when uncertain, e.g., *"give me another example"*).
-- **Hybrid Search + Reranking:** Dense (`gemini-embedding-001`) + Sparse (`Qdrant/bm25` excluding the `[Post #ID | Date | Sources...]` contextual header) via RRF, metadata filtering (`year`, `content_types`, `hashtags`), pinned multilingual cross-encoder reranking (`jina-reranker-v2-base-multilingual` or `rerank-v3.5`, or binary `can_answer: bool` LLM fallback).
+- **Hybrid Search + Reranking:** Local `fastembed` Dense (`query_embed` on `intfloat/multilingual-e5-large`) + Sparse (`Qdrant/bm25` excluding the `[Post #ID | Date | Sources...]` contextual header) via RRF, metadata filtering (`year`, `content_types`, `hashtags`), pinned multilingual cross-encoder reranking (`jina-reranker-v2-base-multilingual` or `rerank-v3.5`, or binary `can_answer: bool` LLM fallback).
 - **Abstention Gate Before Popularity Boost:** Execute the Abstention Gate (`JINA_MIN_SCORE` / `COHERE_MIN_SCORE` / `can_answer`) **before** applying `log1p`-normalized `reaction_score` tie-breaking so popularity never bypasses abstention.
 - **Streaming Citation State Machine & Verification:** Never emit unverified `[Post #ID]` tokens to clients. Buffer in SSE **only** when `[` is followed by a prefix of `Post #` (so code like `arr[0]` is never delayed), validate against the whitelist (including prior turns' `cited_post_ids` on `history_only` turns), strip/fix invalid IDs before emitting, and persist the **sanitized** assistant text to `ChatMessage`.
 
@@ -76,7 +78,7 @@ Yearly chat exports are published as JSON files in [`DevTwitter/devtwitter-data`
 > Maintain a split evaluation suite in `backend/eval/`:
 > - **`golden_dev.json`** (~25 questions) for tuning retrieval thresholds, RRF weights, and prompts.
 > - **`golden_test.json`** (~25–35 held-out questions, explicitly including ZWNJ variants like `می‌خواهم/میخواهم` and bilingual pairs like `داکر/Docker`) for unbiased verification, reporting **95% confidence intervals** on the ~30-question smoke-test gate.
-> - **Automated `pytest` Unit Tests** enforce `Citation ID Validity == 1.00`, Persian normalization, SSRF hop checks, and dirty-flag chunking.
+> - **Automated `pytest` Unit Tests** enforce `Citation ID Validity == 1.00`, Persian normalization, SSRF hop checks, dirty-flag chunking, and `media_cache_io.py` import/export idempotency.
 
 | Metric | Target | Scope |
 | :--- | :--- | :--- |

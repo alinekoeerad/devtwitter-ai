@@ -1,9 +1,4 @@
 <p align="center">
-  <a href="DATA_SCHEMA.md"><img src="https://img.shields.io/badge/English-Active-0284c7?style=for-the-badge" alt="English" /></a>
-  <a href="fa/DATA_SCHEMA.md"><img src="https://img.shields.io/badge/%D9%81%D8%A7%D8%B1%D8%B3%DB%8C-Switch-1e293b?style=for-the-badge" alt="نسخه فارسی" /></a>
-</p>
-
-<p align="center">
   <a href="../README.md">🏠 README</a> ·
   <a href="PRD.md">📋 PRD</a> ·
   <a href="ARCHITECTURE.md">🏗️ Architecture</a> ·
@@ -22,8 +17,8 @@
 
 ---
 
-## 2. Universal Ingestion & Caching Pipeline
-Ingestion supports `--dry-run` (reporting full media inventory: item counts, total MB per media type, and estimated API cost) and `--tiers` (e.g., `--tiers text,web,image` vs. `audio,video`) for layered backfill.
+## 2. Universal Ingestion, Offline GPU Backfill & Caching Pipeline
+Ingestion supports `--dry-run` (reporting full media inventory: item counts, total MB per media type, **filtered vs. actionable counts**, and estimated API cost), `--tiers` (e.g., `--tiers text,web` for zero-cost backfill, then `image`, then `audio,video`), and `--limit`.
 
 ```mermaid
 flowchart LR
@@ -36,24 +31,38 @@ flowchart LR
     HASH -->|"No"| SKIP["Skip (Idempotent)"]:::out
     HASH -->|"Yes"| B1["Rich Text + Persian Normalizer (ZWNJ->space for BM25)"]:::ext
     HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Hop Guard -> UrlCache"]:::ext
-    HASH -->|"Yes"| B3["Image/Audio/Video/PDF/ZIP + Files API -> MediaCache"]:::ext
+    HASH -->|"Yes"| B3["Smart Media Filter + Online API / Offline GPU MediaCache"]:::ext
     HASH -->|"Yes"| B4["Reply Thread (Mark Parent is_dirty=True) & Polls"]:::ext
     B1 & B2 & B3 & B4 --> CHUNK["Post-to-Chunk Hierarchy + Contextual Header"]:::ext
-    CHUNK --> VEC["Dense (with Header) + Sparse BM25 (no Header)"]:::ext
+    CHUNK --> VEC["Local fastembed Dense (passage_embed, E5-Large) + BM25 (no Header)"]:::ext
     VEC --> DEL["Delete Stale Qdrant Points by message_id"]:::ext
-    DEL --> QD["Upsert uuid5 Points to devtwitter_gemini_emb_001 + Batched SQLite Commit (is_dirty=False)"]:::out
+    DEL --> QD["Upsert uuid5 Points to devtwitter_multilingual_e5_large + Batched SQLite Commit"]:::out
 ```
 
 > [!WARNING]
 > **Security, Concurrency & Resource Cleanup Rules:**
 > - **SSRF Redirect-Hop Guard:** Fetch with `follow_redirects=False`, allow only `http`/`https` schemes, and manually validate every `Location` redirect hop against private, loopback, link-local, and cloud metadata IP ranges.
 > - **Archive Safety:** Enforce Path Traversal (`..`) checks, max uncompressed size (`10MB`), and max file count (`200`) on `.zip` / `.tar.gz`.
-> - **Gemini Files API Cleanup:** Delete temporary audio/video uploads from Gemini Files API immediately after extraction.
+> - **Gemini Files API Cleanup:** When raw video/audio upload is explicitly enabled, delete temporary uploads from Gemini Files API immediately after extraction.
 > - **SQLite WAL Discipline:** Keep ingestion write transactions short and batched to avoid `busy_timeout` contention with live chat; SQLite WAL requires local disk storage (never NFS/network filesystems).
 
 ---
 
-## 3. Raw Telegram JSON Schema
+## 3. Offline GPU Backfill Workflow (`media_cache_io.py`)
+To backfill years of historical images/audio/video without exhausting free-tier API quotas:
+1. **Export Pending Manifest:** `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` exports uncached historical media items from SQLite (respecting smart pre-filters). Each JSONL line contains:
+   ```json
+   {"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
+   ```
+2. **Offline GPU Processing (Kaggle / Colab):** `scripts/offline_media_worker.py` reads `media_manifest.jsonl` and runs `faster-whisper` (`large-v3-turbo`) on voice/audio + `ffmpeg`-extracted video soundtracks, and `Qwen2.5-VL-7B-Instruct` (4-bit) on images + 2–3 video keyframes, writing `media_cache.jsonl`:
+   ```json
+   {"content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok"}
+   ```
+3. **Import Cache & Mark Dirty:** `python -m scripts.media_cache_io --import-cache media_cache.jsonl` validates records, idempotently upserts them into SQLite `MediaCache`, and sets `is_dirty=True` on affected `Posts` so `run_sync.py` re-chunks and re-indexes them locally at zero API cost.
+
+---
+
+## 4. Raw Telegram JSON Schema
 
 <details>
 <summary><strong>Click to expand Raw {YEAR}.json Message Structure</strong></summary>
@@ -101,7 +110,7 @@ flowchart LR
 
 ---
 
-## 4. Universal Content Extractors (All Data Types)
+## 5. Universal Content Extractors & Smart Media Filtering
 Every record with `type == "message"` is processed into a unified `EnrichedPost` document:
 
 | Source Field / Type | Detection Rule | Extraction Strategy & Output |
@@ -109,16 +118,16 @@ Every record with `type == "message"` is processed into a unified `EnrichedPost`
 | **Rich Text & Entities** | `text` / `text_entities` | Reconstruct display Markdown (`clean_text`), collect URLs and `#hashtags`, and produce BM25-ready `normalized_text` via `utils/persian.py` (ZWNJ -> space, Arabic/Persian letter & digit unification, preserving English identifiers like `useEffect` and `--max-old-space-size`). |
 | **Reply Threads** | `reply_to_message_id != null` | **Child -> Parent:** Prepend `[Reply to Post #ID: <parent_snippet>]`.<br>**Parent -> Child:** Update parent's `child_reply_ids`, append `correction_notes`, and set `is_dirty=True` on the parent post in SQLite so it re-indexes even when its `raw_hash` is unchanged. |
 | **External Web URLs** | `http(s)` links (excl. `t.me/DevTwitter`) | `follow_redirects=False` + per-hop SSRF validation (`http`/`https` only) -> GitHub API (`README.md` + metadata), YouTube transcript (graceful skip on IP block), or `httpx` + `trafilatura` (15s timeout, max 20k chars, cached by URL SHA-256). |
-| **Images** | `photo` or `image/*` | Download from `media_domain + path` (skip tiny decorative assets). Gemini Flash Vision OCR (exact text/code/errors) + technical summary. |
-| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | Download up to `MAX_MEDIA_SIZE_MB=50` (gated by `--tiers`). Upload via Gemini Files API (delete after extraction) for verbatim FA/EN transcription + takeaways. |
-| **Video & Animations** | `video_file`, `animation`, `video/*` | Download up to `MAX_MEDIA_SIZE_MB=50` (gated by `--tiers`). Gemini Files API (delete after extraction) for spoken transcript + visual demo/screencast summary. |
+| **Images** | `photo` or `image/*` | **Smart Filter:** Prioritize images with short captions (`<= IMAGE_OCR_MAX_CAPTION_CHARS`) or no external article links; skip tiny decorative assets (`< 3KB`) and long-caption news banners (`SKIP_BANNER_IMAGES_WITH_LINKS=true`). Extract OCR + technical summary via offline `MediaCache` or Gemini Flash Vision. |
+| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | Download up to `MAX_MEDIA_SIZE_MB=50` (gated by `--tiers`). Transcribe via offline `faster-whisper` (`MediaCache`) or ongoing Groq Whisper (`whisper-large-v3-turbo`) / Gemini Flash. |
+| **Video & Animations** | `video_file`, `animation`, `video/*` | **Smart Filter:** Skip `animation` (GIFs) by default (`SKIP_ANIMATIONS=true`). For `video_file`, default to `VIDEO_EXTRACT_MODE=audio_keyframes` (`ffmpeg` audio track transcription + 2–3 sampled keyframes) rather than raw 50MB API upload unless explicitly enabled. |
 | **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, etc.) | PDF via PyMuPDF (`fitz`) with Vision fallback if `< 50` chars/page; UTF-8 decode for code/text; safe `.zip`/`.tar.gz` inspection (`README*` & config files). |
-| **Polls & Stickers** | `poll`, `sticker` | Format poll question, options, and votes into Markdown; extract `sticker_emoji` as lightweight metadata. |
+| **Polls & Stickers** | `poll`, `sticker` | Format poll question, options, and votes into Markdown; skip heavy processing on `sticker`, keeping `sticker_emoji` as lightweight metadata. |
 
 ---
 
-## 5. Normalized Canonical Schema (`EnrichedPost`) & Qdrant Identity
-- **Qdrant Collection Name:** Embeds the embedding model version (`QDRANT_COLLECTION_NAME=devtwitter_gemini_emb_001`) so model upgrades trigger clean re-indexing.
+## 6. Normalized Canonical Schema (`EnrichedPost`) & Qdrant Identity
+- **Qdrant Collection Name:** Embeds the embedding model version (`QDRANT_COLLECTION_NAME=devtwitter_multilingual_e5_large`) so model upgrades trigger clean re-indexing.
 - **Deterministic Point IDs & Stale Cleanup:** Point IDs use `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")`. Before upserting chunks for an edited or `is_dirty` post (or on post deletion), delete all existing Qdrant points matching `message_id`.
 
 <details>
@@ -150,7 +159,7 @@ class EnrichedPost(BaseModel):
 
     # Tracking & Caching
     raw_hash: str                    # SHA256 of raw message JSON to detect edits
-    is_dirty: bool = False           # Set True when child reply updates parent correction_notes
+    is_dirty: bool = False           # Set True when child reply or MediaCache import updates post
     updated_at: datetime
 ```
 
@@ -158,7 +167,7 @@ class EnrichedPost(BaseModel):
 
 ---
 
-## 6. Conversational Memory Schema (SQLite — Server-Side Single Source of Truth)
+## 7. Conversational Memory Schema (SQLite — Server-Side Single Source of Truth)
 Conversation history is loaded and persisted **strictly server-side** in SQLite (`MAX_HISTORY_TURNS=8` sliding window); public requests never supply `chat_history`.
 
 | Table | Columns | Purpose |
