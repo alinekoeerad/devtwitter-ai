@@ -24,14 +24,15 @@
 | :--- | :--- | :--- |
 | **Web Framework** | FastAPI + Uvicorn | هستهٔ async-first برای REST و استریم SSE |
 | **Rate Limiting** | `slowapi` | محدودیت نرخ بر اساس IP / Session روی `/api/v1/chat*` (`CHAT_RATE_LIMIT`) |
-| **LLM & Multimodal** | `google-genai` (`gemini-2.5-flash` / `pro`) | استخراج Vision/Audio/Video، مسیریابی تک‌فراخوانی Intent/Query و تولید پاسخ؛ با fallback سازگار با OpenAI |
-| **Embeddings** | `gemini-embedding-001` + `fastembed` (`Qdrant/bm25`) | بردارهای Dense چندزبانه + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی (بدون هدر متادیتا) |
+| **LLM & Multimodal (آنلاین)** | `google-genai` (`gemini-2.5-flash` / `pro`) + OpenAI-compatible SDK (`openai`) | Gemini Flash پیش‌فرض برای استخراج Multimodal تدریجی؛ پشتیبانی از Groq / OpenRouter `:free` برای چت و مسیریابی و Groq Whisper (`whisper-large-v3-turbo`) برای صوت‌های جدید |
+| **Offline GPU Backfill (اختیاری)** | `faster-whisper` (`large-v3-turbo`) + `Qwen2.5-VL-7B-Instruct` (4-bit) + `ffmpeg` | ورکر مستقل GPU در Kaggle/Colab (`scripts/offline_media_worker.py`) با تبادل JSONL از طریق `scripts/media_cache_io.py` |
+| **Embeddings (محلی بدون هزینه)** | `fastembed` (`intfloat/multilingual-e5-large`, 1024-dim) + `Qdrant/bm25` | Dense محلی روی CPU (`passage_embed` / `query_embed`) + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی (بدون هدر متادیتا) |
 | **Reranking** | Jina (`jina-reranker-v2-base-multilingual`) / Cohere (`rerank-v3.5`) | نسخه‌های ثابت Cross-Encoder با آستانه‌های مجزا (`JINA_MIN_SCORE`, `COHERE_MIN_SCORE`)؛ fallback دودویی `can_answer: bool` با LLM |
-| **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`)، کالکشن `devtwitter_gemini_emb_001`، شناسه‌های قطعی `uuid5` |
+| **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`)، کالکشن `devtwitter_multilingual_e5_large`، شناسه‌های قطعی `uuid5` |
 | **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts` (`is_dirty`)، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage` |
 | **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام همراه با بررسی هاپ ریدایرکت SSRF (`follow_redirects=False`) |
 | **Telegram Bot** | `aiogram` v3.x | بات ناهمگام متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) با هدر `X-Bot-Secret` |
-| **Testing & Eval** | `pytest`, `pytest-asyncio` | تست‌های واحد خودکار برای نرمال‌ساز فارسی، SSRF، چانکینگ/dirty-flag و ماشین حالت استریم ارجاعات |
+| **Testing & Eval** | `pytest`, `pytest-asyncio` | تست‌های واحد خودکار برای نرمال‌ساز فارسی، SSRF، چانکینگ/dirty-flag، `media_cache_io` و ماشین حالت استریم ارجاعات |
 
 ### Frontend Web Application (TypeScript)
 
@@ -91,11 +92,11 @@ devtwitter-ai/
 │   │   │   ├── github_sync.py         # Fetches JSON list & diffs new/edited messages
 │   │   │   ├── text_parser.py         # Normalizes Telegram text & text_entities
 │   │   │   ├── web_extractor.py       # Crawls URLs (follow_redirects=False), GitHub, YouTube
-│   │   │   ├── media_extractor.py     # Multimodal Vision, Audio, Video, PDF, Archive handlers
+│   │   │   ├── media_extractor.py     # Smart-filtered Vision, Audio/Whisper, Video (ffmpeg), PDF, ZIP
 │   │   │   └── pipeline.py            # Orchestrates extraction -> SQLite -> Chunking -> Qdrant
 │   │   ├── rag/
 │   │   │   ├── query_analyzer.py      # Single-call intent routing, rewrite, filters & FA/EN
-│   │   │   ├── retriever.py           # Hybrid RRF + Pinned Reranker + Gate before log1p boost
+│   │   │   ├── retriever.py           # Local query_embed + RRF + Pinned Reranker + Gate before boost
 │   │   │   └── generator.py           # Grounded prompt, streaming citation state machine & SSE
 │   │   └── bot/
 │   │       ├── bot.py                 # aiogram v3 Telegram bot runner
@@ -104,13 +105,16 @@ devtwitter-ai/
 │   │   ├── test_persian.py            # ZWNJ, digits & English identifier unit tests
 │   │   ├── test_security.py           # SSRF redirect-hop & archive safety unit tests
 │   │   ├── test_chunking.py           # is_dirty, uuid5 & stale cleanup unit tests
+│   │   ├── test_media_cache_io.py     # Offline media manifest export & cache import tests
 │   │   └── test_citation_stream.py    # Streaming citation state machine unit tests
 │   ├── eval/
 │   │   ├── golden_dev.json            # ~25 dev questions for threshold & prompt tuning
 │   │   ├── golden_test.json           # ~25-35 held-out questions (ZWNJ & bilingual pairs)
 │   │   └── run_eval.py                # Recall@5, MRR@5, Faithfulness & CI evaluator
 │   ├── scripts/
-│   │   └── run_sync.py                # CLI sync (--dry-run inventory, --tiers support)
+│   │   ├── run_sync.py                # CLI sync (--dry-run inventory, --tiers, --limit)
+│   │   ├── media_cache_io.py          # --export-pending / --import-cache JSONL bridge
+│   │   └── offline_media_worker.py    # Standalone Kaggle/Colab GPU media worker
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
@@ -138,19 +142,25 @@ devtwitter-ai/
 
 | متغیر | مقدار پیش‌فرض | محدوده | کاربرد |
 | :--- | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | — | الزامی | کلید Google Gemini API برای LLM، Vision، Audio، Video و Embeddings |
-| `QDRANT_MODE` | `server` | Database | حالت `server` (Docker/چندپروسه‌ای) یا `local` (فقط توسعهٔ تک‌پروسه‌ای) |
-| `QDRANT_COLLECTION_NAME` | `devtwitter_gemini_emb_001` | Database | نام نسخه‌دار کالکشن Qdrant متصل به مدل Embedding |
+| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-large` | Embeddings | مدل Dense محلی روی CPU با `fastembed` (بدون هزینهٔ API) |
+| `EMBEDDING_DIM` | `1024` | Embeddings | ابعاد بردار خروجی برای `intfloat/multilingual-e5-large` |
+| `QDRANT_COLLECTION_NAME` | `devtwitter_multilingual_e5_large` | Database | نام نسخه‌دار کالکشن Qdrant متصل به مدل Embedding |
+| `LLM_PROVIDER` | `gemini` | LLM | `gemini` (`google-genai`) یا `openai_compat` (Groq / OpenRouter `:free`) |
+| `GEMINI_API_KEY` | — | LLM / Media | کلید Google Gemini API (پیش‌فرض برای Multimodal تدریجی و چت) |
+| `OPENAI_COMPAT_BASE_URL` | — | LLM | آدرس پایهٔ اختیاری سازگار با OpenAI (مثل Groq / OpenRouter) |
+| `OPENAI_COMPAT_API_KEY` | — | LLM | کلید اختیاری برای چت و مسیریابی کوئری سازگار با OpenAI |
+| `GROQ_API_KEY` | — | Audio | کلید اختیاری Groq برای Whisper رایگان (`whisper-large-v3-turbo`) |
+| `SKIP_ANIMATIONS` | `true` | Media Filter | رد کردن GIFها (`animation`) و `sticker` از پردازش سنگین |
+| `IMAGE_OCR_MAX_CAPTION_CHARS` | `300` | Media Filter | اولویت‌دهی OCR به تصاویر با کپشن کوتاه |
+| `SKIP_BANNER_IMAGES_WITH_LINKS` | `true` | Media Filter | رد کردن بنرهای خبری در پست‌هایی که لینک مقالهٔ خارجی دارند |
+| `VIDEO_EXTRACT_MODE` | `audio_keyframes` | Media Filter | `audio_keyframes` (تراک صوتی `ffmpeg` + ۲–۳ فریم) یا `raw_upload` |
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | آستانهٔ امتناع برای `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | آستانهٔ امتناع برای Cohere `rerank-v3.5` |
-| `REACTION_BOOST_WEIGHT` | `0.05` | Ranking | وزن Tie-Breaker برای `reaction_score` (نرمال‌سازی با `log1p`/صدک، پس از گیت) |
 | `MAX_HISTORY_TURNS` | `8` | Session | پنجرهٔ لغزان نوبت‌های `ChatMessage` بارگذاری‌شده از سرور |
 | `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | هدر مشترک `X-Bot-Secret` برای احراز هویت نشست‌های `tg_<chat_id>` |
 | `CHAT_RATE_LIMIT` | `20/minute` | Security | محدودیت نرخ `slowapi` روی `/api/v1/chat*` |
 | `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای ترافیک چت زنده |
-| `MAX_DAILY_INGESTION_COST_USD` | `10.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای Ingestion و استخراج چندرسانه‌ای |
-| `MAX_MEDIA_SIZE_MB` | `50` | Ingestion | حداکثر حجم قابل دانلود برای فایل‌های صوتی/ویدیویی |
-| `BACKEND_API_URL` | `http://localhost:8000` | Bot / UI | آدرس FastAPI برای اتصال Telegram Bot و Frontend |
+| `MAX_DAILY_INGESTION_COST_USD` | `10.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای Ingestion تدریجی Multimodal |
 
 <details>
 <summary><strong>برای مشاهدهٔ فایل کامل .env.example کلیک کنید</strong></summary>
@@ -160,11 +170,24 @@ devtwitter-ai/
 <div dir="ltr">
 
 ```ini
-# LLM & Multimodal APIs
+# LLM & Multimodal Providers
+LLM_PROVIDER=gemini                # "gemini" or "openai_compat"
 GEMINI_API_KEY=your_gemini_api_key
 PRIMARY_LLM_MODEL=gemini-2.5-flash
 FAST_LLM_MODEL=gemini-2.5-flash
-EMBEDDING_MODEL=gemini-embedding-001
+
+# Optional OpenAI-Compatible Free-Tier Provider (Groq, OpenRouter :free)
+OPENAI_COMPAT_BASE_URL=
+OPENAI_COMPAT_API_KEY=
+OPENAI_COMPAT_MODEL=
+
+# Optional Groq Whisper for Ongoing Audio/Voice Transcription
+GROQ_API_KEY=
+GROQ_WHISPER_MODEL=whisper-large-v3-turbo
+
+# Zero-Cost Local Embeddings (fastembed CPU)
+EMBEDDING_MODEL=intfloat/multilingual-e5-large
+EMBEDDING_DIM=1024
 
 # Optional Pinned Rerankers (falls back to LLM binary can_answer if empty)
 JINA_API_KEY=
@@ -183,7 +206,7 @@ SQLITE_DB_PATH=./data/devtwitter.db
 QDRANT_MODE=server
 QDRANT_PATH=./data/qdrant
 QDRANT_URL=http://localhost:6333
-QDRANT_COLLECTION_NAME=devtwitter_gemini_emb_001
+QDRANT_COLLECTION_NAME=devtwitter_multilingual_e5_large
 
 # Backend, Auth & Rate Limiting
 BACKEND_API_URL=http://localhost:8000
@@ -199,10 +222,14 @@ ENABLE_TELEGRAM_BOT=true
 # RAG Tuning
 REACTION_BOOST_WEIGHT=0.05
 
-# Ingestion & Split Cost Controls
+# Smart Media Filtering & Cost Controls
 MAX_CONCURRENT_EXTRACTIONS=5
 WEB_FETCH_TIMEOUT_SECONDS=15
 MAX_MEDIA_SIZE_MB=50
+SKIP_ANIMATIONS=true
+IMAGE_OCR_MAX_CAPTION_CHARS=300
+SKIP_BANNER_IMAGES_WITH_LINKS=true
+VIDEO_EXTRACT_MODE=audio_keyframes
 MAX_DAILY_CHAT_COST_USD=5.0
 MAX_DAILY_INGESTION_COST_USD=10.0
 
@@ -221,9 +248,9 @@ LANGFUSE_HOST=
 ---
 
 ## ۴. قوانین کدنویسی برای مهندسان و AI Agentها
-1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود؛ هرگز Event Loop مسدود نشود.
+1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود؛ هرگز Event Loop مسدود نشود (استنتاج محلی CPU `fastembed` در مسیرهای API از طریق `asyncio.to_thread` اجرا شود).
 2. **Cache First و تراکنش‌های کوتاه WAL:** پیش از فراخوانی APIهای خارجی، `UrlCache` / `MediaCache` با SHA-256 بررسی شوند و تراکنش‌های نوشتن SQLite کوتاه و دسته‌ای باشند.
-3. **برابری فارسی و BM25:** متن پیش از Indexing و Query دقیقاً از `utils/persian.py` (تبدیل ZWNJ به فاصله برای BM25، حفظ شناسه‌های انگلیسی) عبور کند و هدر متادیتا از ورودی BM25 حذف شود.
+3. **برابری E5 و BM25:** در زمان Index از `passage_embed` و در زمان Query از `query_embed` استفاده شود؛ متن BM25 دقیقاً از `utils/persian.py` (تبدیل ZWNJ به فاصله، حفظ شناسه‌های انگلیسی) عبور کند و هدر متادیتا از ورودی BM25 حذف شود.
 4. **Upsert قطعی:** پیش از upsert نقاط `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")`، تمام نقاط قبلی `message_id` در Qdrant حذف شوند.
 5. **امنیت و پاکسازی:** بررسی ریدایرکت SSRF (`follow_redirects=False` و فقط `http`/`https`)، کنترل Zip Bomb / Path Traversal، مسدودسازی `<img>` راه‌دور در `react-markdown` و حذف فوری فایل‌های آپلودشده روی Gemini Files API.
 6. **Type Safety و کشف پویا:** Pydantic v2 و TypeScript دقیق؛ کشف پویای فایل‌های JSON سالانه از GitHub و فیلترهای سال UI از `GET /api/v1/stats` (بدون هاردکد کردن سال‌ها).

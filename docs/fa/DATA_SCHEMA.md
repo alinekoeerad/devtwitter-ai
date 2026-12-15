@@ -24,8 +24,8 @@
 
 ---
 
-## ۲. پایپ‌لاین جامع Ingestion و Caching
-فرآیند Ingestion از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع و هزینهٔ تخمینی API) و `--tiers` (مثلاً `--tiers text,web,image` در برابر `audio,video`) برای Backfill لایه‌بندی‌شده پشتیبانی می‌کند.
+## ۲. پایپ‌لاین جامع Ingestion، Offline GPU Backfill و Caching
+فرآیند Ingestion از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع، **تعداد فیلترشده در برابر قابل پردازش** و هزینهٔ تخمینی API)، `--tiers` (مثلاً `--tiers text,web` برای Backfill بدون هزینه، سپس `image` و سپس `audio,video`) و `--limit` پشتیبانی می‌کند.
 
 </div>
 
@@ -42,12 +42,12 @@ flowchart LR
     HASH -->|"No"| SKIP["Skip (Idempotent)"]:::out
     HASH -->|"Yes"| B1["Rich Text + Persian Normalizer (ZWNJ->space for BM25)"]:::ext
     HASH -->|"Yes"| B2["Web/GitHub/YouTube + SSRF Hop Guard -> UrlCache"]:::ext
-    HASH -->|"Yes"| B3["Image/Audio/Video/PDF/ZIP + Files API -> MediaCache"]:::ext
+    HASH -->|"Yes"| B3["Smart Media Filter + Online API / Offline GPU MediaCache"]:::ext
     HASH -->|"Yes"| B4["Reply Thread (Mark Parent is_dirty=True) & Polls"]:::ext
     B1 & B2 & B3 & B4 --> CHUNK["Post-to-Chunk Hierarchy + Contextual Header"]:::ext
-    CHUNK --> VEC["Dense (with Header) + Sparse BM25 (no Header)"]:::ext
+    CHUNK --> VEC["Local fastembed Dense (passage_embed, E5-Large) + BM25 (no Header)"]:::ext
     VEC --> DEL["Delete Stale Qdrant Points by message_id"]:::ext
-    DEL --> QD["Upsert uuid5 Points to devtwitter_gemini_emb_001 + Batched SQLite Commit (is_dirty=False)"]:::out
+    DEL --> QD["Upsert uuid5 Points to devtwitter_multilingual_e5_large + Batched SQLite Commit"]:::out
 ```
 
 </div>
@@ -58,12 +58,46 @@ flowchart LR
 > **قوانین امنیت، همزمانی و پاکسازی منابع:**
 > - **محافظت ریدایرکت SSRF:** درخواست‌ها با `follow_redirects=False` ارسال شوند، فقط پروتکل `http`/`https` مجاز باشد و هر هاپ `Location` در ریدایرکت به صورت دستی در برابر IPهای خصوصی، loopback، link-local و cloud metadata بررسی شود.
 > - **امنیت آرشیوها:** اعمال بررسی Path Traversal (`..`)، سقف حجم بازشده (`10MB`) و حداکثر تعداد فایل (`200`) روی `.zip` / `.tar.gz`.
-> - **پاکسازی Gemini Files API:** حذف بلافاصلهٔ فایل‌های صوتی/ویدیویی موقت پس از اتمام استخراج.
+> - **پاکسازی Gemini Files API:** در صورت فعال بودن آپلود خام ویدیو/صوت، فایل‌های موقت بلافاصله پس از استخراج حذف شوند.
 > - **انضباط SQLite WAL:** تراکنش‌های نوشتن Ingestion کوتاه و دسته‌ای (Batched) باشند تا با چت زنده تداخل `busy_timeout` ایجاد نکنند؛ SQLite WAL باید حتماً روی دیسک محلی (هرگز NFS/شبکه) قرار گیرد.
 
 ---
 
-## ۳. اسکیمای خام JSON تلگرام
+## ۳. فرآیند Offline GPU Backfill (`media_cache_io.py`)
+برای پردازش سال‌ها تصویر/صوت/ویدیوی تاریخی بدون تمام شدن سهمیهٔ رایگان APIها:
+1. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` موارد مدیای کش‌نشده را (با اعمال پیش‌فیلترهای هوشمند) از SQLite خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
+
+</div>
+
+<div dir="ltr">
+
+```json
+{"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
+```
+
+</div>
+
+<div dir="rtl">
+
+2. **پردازش آفلاین روی GPU (Kaggle / Colab):** اسکریپت `scripts/offline_media_worker.py` فایل `media_manifest.jsonl` را خوانده، `faster-whisper` (`large-v3-turbo`) را روی ویس/صوت و تراک صوتی استخراج‌شده با `ffmpeg`، و `Qwen2.5-VL-7B-Instruct` (4-bit) را روی تصاویر و ۲–۳ فریم کلیدی ویدیو اجرا کرده و `media_cache.jsonl` را تولید می‌کند:
+
+</div>
+
+<div dir="ltr">
+
+```json
+{"content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok"}
+```
+
+</div>
+
+<div dir="rtl">
+
+3. **وارد کردن به کش و علامت‌گذاری `is_dirty`:** دستور `python -m scripts.media_cache_io --import-cache media_cache.jsonl` رکوردها را اعتبارسنجی و به صورت Idempotent در `MediaCache` ذخیره کرده و پست‌های متاثر را `is_dirty=True` می‌کند تا `run_sync.py` آن‌ها را به صورت محلی و بدون هزینهٔ API دوباره چانک و در Qdrant ایندکس کند.
+
+---
+
+## ۴. اسکیمای خام JSON تلگرام
 
 <details>
 <summary><strong>برای مشاهدهٔ ساختار کامل پیام‌های {YEAR}.json کلیک کنید</strong></summary>
@@ -119,7 +153,7 @@ flowchart LR
 
 ---
 
-## ۴. استخراج‌گرهای جامع محتوا (تمام انواع داده)
+## ۵. استخراج‌گرهای جامع محتوا و فیلترینگ هوشمند مدیا
 هر رکورد با `type == "message"` به یک سند `EnrichedPost` تبدیل می‌شود:
 
 | نوع / فیلد منبع | قانون تشخیص | استراتژی استخراج و خروجی |
@@ -127,16 +161,16 @@ flowchart LR
 | **Rich Text & Entities** | `text` / `text_entities` | بازسازی Markdown نمایشی (`clean_text`)، جمع‌آوری URLها و `#hashtag`ها و تولید `normalized_text` آمادهٔ BM25 با `utils/persian.py` (تبدیل ZWNJ به فاصله، یکسان‌سازی حروف و اعداد و حفظ شناسه‌های انگلیسی مثل `useEffect` و `--max-old-space-size`). |
 | **Reply Threads** | `reply_to_message_id != null` | **فرزند به والد:** افزودن `[Reply to Post #ID: <parent_snippet>]`.<br>**والد به فرزند:** به‌روزرسانی `child_reply_ids`، افزودن `correction_notes` و تنظیم `is_dirty=True` روی پست والد در SQLite تا حتی با ثابت ماندن `raw_hash` دوباره ایندکس شود. |
 | **External Web URLs** | لینک‌های `http(s)` (غیر از `t.me/DevTwitter`) | `follow_redirects=False` + بررسی SSRF هر هاپ (`http`/`https`) -> GitHub API (`README.md` + متادیتا)، رونویس YouTube (عبور امن در صورت بلاک IP) یا `httpx` + `trafilatura` (timeout 15s، حداکثر ۲۰ هزار کاراکتر، کش با SHA-256). |
-| **Images** | `photo` یا `image/*` | دانلود از `media_domain + path` (رد کردن تصاویر بسیار کوچک/تزئینی). Gemini Flash Vision OCR (متن/کد/خطا) + خلاصهٔ فنی. |
-| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). آپلود با Gemini Files API (حذف پس از استخراج) جهت رونویسی دقیق FA/EN + نکات کلیدی. |
-| **Video & Animations** | `video_file`, `animation`, `video/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). استفاده از Gemini Files API (حذف پس از استخراج) برای رونویسی صدا و توصیف دموی بصری. |
+| **Images** | `photo` یا `image/*` | **فیلتر هوشمند:** اولویت با تصاویر دارای کپشن کوتاه (`<= IMAGE_OCR_MAX_CAPTION_CHARS`) یا بدون لینک مقالهٔ خارجی؛ رد کردن تصاویر بسیار کوچک (`< 3KB`) و بنرهای خبری با کپشن بلند (`SKIP_BANNER_IMAGES_WITH_LINKS=true`). استخراج OCR و خلاصهٔ فنی از `MediaCache` آفلاین یا Gemini Flash Vision. |
+| **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). رونویسی با `faster-whisper` آفلاین (`MediaCache`) یا Groq Whisper (`whisper-large-v3-turbo`) / Gemini Flash برای پست‌های جدید. |
+| **Video & Animations** | `video_file`, `animation`, `video/*` | **فیلتر هوشمند:** رد کردن `animation` (GIFها) به صورت پیش‌فرض (`SKIP_ANIMATIONS=true`). برای `video_file`، حالت پیش‌فرض `VIDEO_EXTRACT_MODE=audio_keyframes` (رونویسی تراک صوتی `ffmpeg` + ۲–۳ فریم کلیدی) به جای آپلود خام ۵۰ مگابایتی، مگر اینکه صراحتاً فعال شود. |
 | **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, ...) | PDF با PyMuPDF (`fitz`) و fallback به Vision در صورت `< 50` کاراکتر/صفحه؛ رمزگشایی UTF-8 برای کد/متن؛ بازبینی امن `.zip`/`.tar.gz` (`README*` و فایل‌های کانفیگ). |
-| **Polls & Stickers** | `poll`, `sticker` | قالب‌بندی سؤال، گزینه‌ها و آرا در Markdown؛ استخراج `sticker_emoji` به عنوان متادیتای سبک. |
+| **Polls & Stickers** | `poll`, `sticker` | قالب‌بندی سؤال، گزینه‌ها و آرا در Markdown؛ صرف‌نظر از پردازش سنگین روی `sticker` و نگهداری `sticker_emoji` به عنوان متادیتای سبک. |
 
 ---
 
-## ۵. اسکیمای استاندارد (`EnrichedPost`) و هویت در Qdrant
-- **نام کالکشن Qdrant:** نسخهٔ مدل Embedding در نام کالکشن درج می‌شود (`QDRANT_COLLECTION_NAME=devtwitter_gemini_emb_001`) تا ارتقای مدل با Re-index تمیز همراه باشد.
+## ۶. اسکیمای استاندارد (`EnrichedPost`) و هویت در Qdrant
+- **نام کالکشن Qdrant:** نسخهٔ مدل Embedding در نام کالکشن درج می‌شود (`QDRANT_COLLECTION_NAME=devtwitter_multilingual_e5_large`) تا ارتقای مدل با Re-index تمیز همراه باشد.
 - **شناسه‌های قطعی و پاکسازی:** شناسهٔ هر نقطه به صورت `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` ساخته می‌شود. پیش از upsert چانک‌های یک پست ویرایش‌شده یا `is_dirty` (یا هنگام حذف)، تمام نقاط قبلی آن `message_id` از Qdrant حذف می‌شوند.
 
 <details>
@@ -172,7 +206,7 @@ class EnrichedPost(BaseModel):
 
     # Tracking & Caching
     raw_hash: str                    # SHA256 of raw message JSON to detect edits
-    is_dirty: bool = False           # Set True when child reply updates parent correction_notes
+    is_dirty: bool = False           # Set True when child reply or MediaCache import updates post
     updated_at: datetime
 ```
 
@@ -184,7 +218,7 @@ class EnrichedPost(BaseModel):
 
 ---
 
-## ۶. اسکیمای حافظهٔ مکالمه (SQLite — منبع واحد حقیقت سمت سرور)
+## ۷. اسکیمای حافظهٔ مکالمه (SQLite — منبع واحد حقیقت سمت سرور)
 تاریخچهٔ گفتگو **صرفاً در سمت سرور** در SQLite نگهداری و بارگذاری می‌شود (پنجرهٔ لغزان `MAX_HISTORY_TURNS=8`) و کلاینت‌های عمومی هرگز `chat_history` را در بدنهٔ درخواست ارسال نمی‌کنند.
 
 | جدول | ستون‌ها | کاربرد |

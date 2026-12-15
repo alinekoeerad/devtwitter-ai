@@ -19,7 +19,7 @@
 ## ۱. نمای کلی پروژه
 پروژهٔ **DevTwitter RAG** یک سیستم هوشمند و Multimodal مبتنی بر Retrieval-Augmented Generation (RAG) است که بر پایهٔ آرشیو عمومی کانال تلگرامی مهندسی نرم‌افزار **«DevTwitter | توییت برنامه نویسی»** (`@DevTwitter`) ساخته می‌شود.
 
-خروجی‌های سالانهٔ کانال به صورت JSON در مخزن [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data) و فایل‌های رسانه‌ای روی `https://media.dvtw.ir/` منتشر می‌شوند. هدف این پروژه تبدیل سال‌ها پست‌های بدون ساختار به یک پایگاه دانش قابل جستجو و محاوره‌ای در **وب‌اپلیکیشن مدرن RTL** و **Telegram Bot** است.
+خروجی‌های سالانهٔ کانال به صورت JSON در مخزن [`DevTwitter/devtwitter-data`](https://github.com/DevTwitter/devtwitter-data) و فایل‌های رسانه‌ای روی `https://media.dvtw.ir/` منتشر می‌شوند. هدف این پروژه تبدیل سال‌ها پست‌های بدون ساختار به یک پایگاه دانش قابل جستجو و محاوره‌ای در **وب‌اپلیکیشن مدرن RTL** و **Telegram Bot** است؛ به طوری که **Embeddingها کاملاً بدون هزینه (Zero-Cost)** و سیستم در برابر محدودیت‌های نرخ Free-Tier APIها مقاوم باشد.
 
 ---
 
@@ -48,21 +48,28 @@
 
 ## ۴. نیازمندی‌های عملکردی (Functional Requirements)
 
-### ۴.۱ دریافت داده و استخراج جامع محتوا
-- **همگام‌سازی خودکار و Layered Backfill:** کشف پویا و دریافت فایل‌های JSON سالانه از `DevTwitter/devtwitter-data` با تشخیص SHA، به‌روزرسانی تدریجی، گزارش کامل موجودی مدیا در `--dry-run` (تعداد، مجموع MB هر نوع و برآورد هزینهٔ API) و فلگ `--tiers` (`text,web,image` در برابر `audio,video`) تا استخراج سنگین صوت/ویدیو هدفمند اجرا شود.
-- **Dirty-Flag و پاکسازی چانک‌های قدیمی:** هنگام دریافت ریپلای جدید، پست والد در SQLite با `is_dirty=True` علامت‌گذاری می‌شود تا حتی بدون تغییر `raw_hash` با `correction_notes` دوباره چانک و ایندکس شود. پیش از upsert نقاط قطعی `uuid5` برای پست‌های ویرایش‌شده یا `is_dirty`، تمام نقاط قبلی آن `message_id` در Qdrant حذف می‌شوند.
-- **پردازش جامع پیوست‌ها و لینک‌ها:** استخراج و نرمال‌سازی:
+### ۴.۱ دریافت داده، فیلترینگ هوشمند و Offline GPU Backfill
+- **همگام‌سازی خودکار و Layered Backfill:** کشف پویا و دریافت فایل‌های JSON سالانه از `DevTwitter/devtwitter-data` با تشخیص SHA، به‌روزرسانی تدریجی، گزارش کامل موجودی مدیا در `--dry-run` (تعداد، مجموع MB هر نوع، **تعداد فیلترشده در برابر قابل پردازش** و برآورد هزینهٔ API)، فلگ `--tiers` (`text,web` برای Backfill بدون هزینه، سپس `image` و سپس `audio,video`) و `--limit`.
+- **Embedding محلی بدون هزینه (Zero-Cost Local Embeddings):** محاسبهٔ بردارهای Dense به صورت محلی روی CPU با `fastembed` (`intfloat/multilingual-e5-large`، با `passage_embed` در زمان Index و `query_embed` در زمان Query) در کنار بردارهای Sparse `Qdrant/bm25` — بدون هیچ هزینه یا محدودیت نرخ TPM.
+- **Offline GPU Media Backfill (Kaggle/Colab) و همگام‌سازی تدریجی:**
+  - ابزار `backend/scripts/media_cache_io.py` از `--export-pending media_manifest.jsonl` و `--import-cache media_cache.jsonl` پشتیبانی می‌کند (و پست‌های متاثر را برای ایندکس مجدد در Qdrant با `is_dirty=True` علامت می‌زند).
+  - یک اسکریپت اختیاری GPU (`backend/scripts/offline_media_worker.py`) برای پردازش آرشیو تاریخی روی GPUهای رایگان Kaggle/Colab (`faster-whisper` `large-v3-turbo` برای صدا/تراک صوتی ویدیو + `Qwen2.5-VL-7B-Instruct` 4-bit برای تصاویر و ۲–۳ فریم کلیدی ویدیو).
+  - به‌روزرسانی‌های تدریجی روزانه/هفتگی به صورت خودکار از APIهای رایگان ابری (`google-genai` Gemini Flash به صورت پیش‌فرض، یا Groq Whisper / ارائه‌دهندگان سازگار با OpenAI از طریق `.env`) استفاده می‌کنند.
+- **پیش‌فیلترینگ هوشمند و استراتژی سبک ویدیو:**
+  - رد کردن پیش‌فرض `animation` (GIFها) و `sticker` از پردازش سنگین Multimodal (`SKIP_ANIMATIONS=true`) و نگهداری صرفاً متادیتای سبک.
+  - اولویت‌دهی Vision/OCR به تصاویر دارای کپشن کوتاه یا بدون لینک مقالهٔ خارجی (`IMAGE_OCR_MAX_CAPTION_CHARS=300`، `SKIP_BANNER_IMAGES_WITH_LINKS=true`).
+  - برای ویدیوها به صورت پیش‌فرض استخراج تراک صوتی (`ffmpeg` -> رونویسی گفتار) + ۲–۳ فریم کلیدی نمونه‌برداری‌شده (`VIDEO_EXTRACT_MODE=audio_keyframes`) به جای آپلود خام فایل ۵۰ مگابایتی، مگر اینکه صراحتاً فعال شود.
+- **Dirty-Flag و پاکسازی چانک‌های قدیمی:** هنگام دریافت ریپلای جدید یا import شدن `MediaCache` آفلاین، پست والد در SQLite با `is_dirty=True` علامت‌گذاری می‌شود تا حتی بدون تغییر `raw_hash` دوباره چانک و ایندکس شود. پیش از upsert نقاط قطعی `uuid5` در `devtwitter_multilingual_e5_large`، تمام نقاط قبلی آن `message_id` در Qdrant حذف می‌شوند.
+- **پردازش جامع پیوست‌ها و لینک‌ها:**
   - متن غنی و بلوک‌های کد (`text` / `text_entities`) با نرمال‌سازی استاندارد فارسی (`utils/persian.py`: تبدیل ZWNJ به فاصله برای BM25 ضمن حفظ `clean_text` و شناسه‌های انگلیسی).
   - **Reply Thread** دوطرفه (`reply_to_message_id`، `child_reply_ids`، `correction_notes`) و `forwarded_from`.
   - لینک‌های وب خارجی (مقالات با `trafilatura`، `README.md` مخازن GitHub و رونویس YouTube) با بررسی دستی هاپ‌های ریدایرکت SSRF (`follow_redirects=False`).
-  - تصاویر (`photo`, `image/*`) با Multimodal Vision/OCR.
-  - صوت/ویس (`voice_message`, `audio_file`) و ویدیو/انیمیشن (`video_file`, `animation`) با Gemini Files API (حذف بلافاصله پس از استخراج).
-  - اسناد و آرشیوها (PDF با PyMuPDF + fallback به Vision، کد/متن UTF-8، بازبینی امن `.zip`/`.tar.gz`).
-  - المان‌های تعاملی (نتایج `poll` و `reactions` نرمال‌سازی‌شده با `log1p` یا صدک سالانه).
+  - اسناد و آرشیوها (PDF با PyMuPDF + fallback به Vision، کد/متن UTF-8، بازبینی امن `.zip`/`.tar.gz`) و المان‌های تعاملی (`poll` و `reactions` نرمال‌سازی‌شده با `log1p` یا صدک سالانه).
 
 ### ۴.۲ موتور RAG و کیفیت بازیابی
+- **لایهٔ LLM مستقل از ارائه‌دهنده (Provider-Agnostic):** پشتیبانی از `google-genai` (Gemini Flash) به صورت پیش‌فرض در کنار ارائه‌دهندگان رایگان سازگار با OpenAI (مثل Groq و OpenRouter `:free`) از طریق `.env` برای تحلیل کوئری و تولید پاسخ.
 - **مسیریابی نیت (Intent Routing) و زمینه‌سازی تک‌فراخوانی:** ماژول `query_analyzer.py` در یک فراخوانی ساختاریافته LLM، هم‌زمان `intent` (`retrieve` | `history_only` | `chitchat`؛ با پیش‌فرض `retrieve` در موارد مبهم مثل *"یه مثال دیگه بزن"*), بازنویسی مستقل، فیلترها و معادل‌های FA/EN را تولید می‌کند.
-- **Hybrid Search + Reranking:** ترکیب Dense (`gemini-embedding-001`) و Sparse (`Qdrant/bm25` بدون هدر `[Post #ID | Date | Sources...]`) با RRF، فیلتر متادیتا (`year`, `content_types`, `hashtags`)، Reranker نسخه‌ثابت‌شده (`jina-reranker-v2-base-multilingual` یا `rerank-v3.5`، یا ارزیابی دودویی `can_answer: bool` در fallback).
+- **Hybrid Search + Reranking:** Dense محلی `fastembed` (`query_embed` روی `intfloat/multilingual-e5-large`) + Sparse (`Qdrant/bm25` بدون هدر `[Post #ID | Date | Sources...]`) با RRF، فیلتر متادیتا (`year`, `content_types`, `hashtags`)، Reranker نسخه‌ثابت‌شده (`jina-reranker-v2-base-multilingual` یا `rerank-v3.5`، یا ارزیابی دودویی `can_answer: bool` در fallback).
 - **گیت امتناع پیش از بوست محبوبیت:** گیت امتناع (`JINA_MIN_SCORE` / `COHERE_MIN_SCORE` / `can_answer`) **پیش از** اعمال وزن `reaction_score` (نرمال‌سازی‌شده با `log1p`) اجرا می‌شود تا محبوبیت باعث دور زدن امتناع نشود.
 - **ماشین حالت استریم ارجاعات (Streaming Citation State Machine):** هرگز توکن تاییدنشدهٔ `[Post #ID]` ارسال نشود. بافر SSE **فقط** زمانی فعال می‌شود که `[` با پیشوند `Post #` همراه باشد (بنابراین `arr[0]` هرگز تاخیر نمی‌خورد)؛ شناسه‌ها با Whitelist (شامل `cited_post_ids` نوبت‌های قبل در حالت `history_only`) بررسی، موارد نامعتبر حذف/اصلاح و متن **پاکسازی‌شده** در `ChatMessage` ذخیره می‌شوند.
 
@@ -78,7 +85,7 @@
 > مجموعهٔ ارزیابی در `backend/eval/` به دو بخش تقسیم می‌شود:
 > - **`golden_dev.json`** (~۲۵ سؤال) برای تنظیم آستانه‌ها، وزن‌های RRF و پرامپت‌ها.
 > - **`golden_test.json`** (~۲۵ تا ۳۵ سؤال نگهداشته‌شده، شامل حالت‌های ZWNJ مثل `می‌خواهم/میخواهم` و جفت‌های دوزبانه مثل `داکر/Docker`) همراه با گزارش **بازهٔ اطمینان ۹۵٪ (95% CI)** روی گیت ~۳۰ سؤالی.
-> - **تست‌های واحد خودکار `pytest`** معیار `Citation ID Validity == 1.00`، نرمال‌سازی فارسی، بررسی هاپ‌های SSRF و `is_dirty` را تضمین می‌کنند.
+> - **تست‌های واحد خودکار `pytest`** معیار `Citation ID Validity == 1.00`، نرمال‌سازی فارسی، بررسی هاپ‌های SSRF، `is_dirty` و Idempotency در `media_cache_io.py` را تضمین می‌کنند.
 
 | متریک | هدف | محدوده |
 | :--- | :--- | :--- |

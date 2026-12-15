@@ -10,7 +10,7 @@ The canonical specifications live strictly in `docs/`:
 - `docs/DATA_SCHEMA.md` — Telegram schema, extractors, offline GPU backfill, `EnrichedPost`, `ChatSession`/`ChatMessage`
 - `docs/IMPLEMENTATION_PLAN.md` — Phased execution plan, unit tests, backfill & checkpoints
 
-Keep `docs/*.md` as the single source of truth; do not maintain duplicate translated spec trees.
+Keep `docs/*.md` as the canonical specification source of truth and keep `docs/fa/*.md` synchronized whenever `docs/*.md` changes.
 
 ## 2. Non-Negotiable Architecture Invariants
 - **Zero-Cost Local Embeddings & Versioned Collection:** Compute Dense vectors locally on CPU via `fastembed` (`intfloat/multilingual-e5-large`, 1024-dim) using `passage_embed` at index time and `query_embed` at query time, paired with `Qdrant/bm25` sparse vectors. Run `QDRANT_MODE=server` from Phase 1 via `docker-compose.yml` (never `local` in multi-process/Docker) with collection `devtwitter_multilingual_e5_large`, deterministic point IDs `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")`, and delete all existing points for `message_id` before upserting edited or `is_dirty` posts.
