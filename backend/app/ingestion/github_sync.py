@@ -5,6 +5,9 @@ from typing import Any
 
 import httpx
 
+from app.config import Settings
+from app.ingestion.text_parser import parse_raw_message
+
 
 @dataclass
 class YearFileMeta:
@@ -18,14 +21,19 @@ class YearFileMeta:
 
 @dataclass
 class DryRunInventory:
-    """Media & cost summary produced by --dry-run."""
+    """Media & cost summary produced by --dry-run (including filtered vs actionable counts)."""
 
     years: list[int] = field(default_factory=list)
     total_messages: int = 0
     text_only_count: int = 0
     photo_count: int = 0
+    actionable_photo_count: int = 0
+    skipped_banner_photo_count: int = 0
     audio_count: int = 0
     video_count: int = 0
+    actionable_video_count: int = 0
+    skipped_animation_count: int = 0
+    skipped_sticker_count: int = 0
     pdf_count: int = 0
     other_file_count: int = 0
     external_url_count: int = 0
@@ -74,31 +82,59 @@ class GitHubSyncClient:
             return resp.json()
 
 
-def build_dry_run_inventory(year_payloads: list[tuple[int, dict[str, Any]]]) -> DryRunInventory:
-    """Compute counts, approximate media volume, and estimated API cost without mutating DBs."""
+def build_dry_run_inventory(
+    year_payloads: list[tuple[int, dict[str, Any]]],
+    settings: Settings | None = None,
+) -> DryRunInventory:
+    """Compute counts, filtered vs actionable media items, volume, and API cost without mutating DBs."""
+    cfg = settings or Settings()
     inv = DryRunInventory()
+
     for year, payload in year_payloads:
         inv.years.append(year)
         for msg in payload.get("messages", []):
-            if msg.get("type") != "message":
+            post = parse_raw_message(msg)
+            if post is None:
                 continue
+
             inv.total_messages += 1
-            media_type = msg.get("media_type") or ""
-            mime_type = msg.get("mime_type") or ""
+            media_type = str(msg.get("media_type") or "")
+            mime_type = str(msg.get("mime_type") or "")
             has_media = False
 
             if msg.get("photo"):
                 inv.photo_count += 1
                 has_media = True
-            if media_type in {"voice_message", "audio_file"} or mime_type.startswith("audio/"):
+                if (
+                    cfg.skip_banner_images_with_links
+                    and post.external_urls
+                    and len(post.clean_text) > cfg.image_ocr_max_caption_chars
+                ):
+                    inv.skipped_banner_photo_count += 1
+                else:
+                    inv.actionable_photo_count += 1
+
+            if media_type == "sticker":
+                inv.skipped_sticker_count += 1
+                has_media = True
+            elif media_type == "animation":
+                inv.video_count += 1
+                has_media = True
+                if cfg.skip_animations:
+                    inv.skipped_animation_count += 1
+                else:
+                    inv.actionable_video_count += 1
+                    inv.estimated_audio_video_mb += 3.0
+            elif media_type in {"voice_message", "audio_file"} or mime_type.startswith("audio/"):
                 inv.audio_count += 1
                 inv.estimated_audio_video_mb += 1.5
                 has_media = True
-            if media_type in {"video_file", "animation"} or mime_type.startswith("video/"):
+            elif media_type == "video_file" or mime_type.startswith("video/"):
                 inv.video_count += 1
+                inv.actionable_video_count += 1
                 inv.estimated_audio_video_mb += 8.0
                 has_media = True
-            if msg.get("file") and mime_type == "application/pdf":
+            elif msg.get("file") and mime_type == "application/pdf":
                 inv.pdf_count += 1
                 has_media = True
             elif msg.get("file") and not has_media:
@@ -107,21 +143,17 @@ def build_dry_run_inventory(year_payloads: list[tuple[int, dict[str, Any]]]) -> 
 
             if msg.get("poll"):
                 inv.poll_count += 1
-
-            raw_text = msg.get("text", "")
-            text_str = str(raw_text)
-            if "http://" in text_str or "https://" in text_str:
+            if post.external_urls:
                 inv.external_url_count += 1
-
             if not has_media:
                 inv.text_only_count += 1
 
-    # Rough conservative API cost estimates (Gemini Flash + Embeddings)
-    inv.estimated_embedding_cost_usd = round(inv.total_messages * 0.00005, 4)
+    # Local fastembed embeddings cost $0.00
+    inv.estimated_embedding_cost_usd = 0.0
     inv.estimated_multimodal_cost_usd = round(
-        (inv.photo_count * 0.0003)
+        (inv.actionable_photo_count * 0.0003)
         + (inv.audio_count * 0.001)
-        + (inv.video_count * 0.004)
+        + (inv.actionable_video_count * 0.002)
         + (inv.pdf_count * 0.001),
         4,
     )

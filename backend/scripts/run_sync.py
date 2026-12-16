@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from google import genai
-from google.genai import types
 from sqlalchemy import select
 
 # Ensure backend root is importable when run directly
@@ -17,7 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import get_settings
-from app.db.qdrant import BM25Encoder, QdrantStore
+from app.db.qdrant import BM25Encoder, LocalDenseEncoder, QdrantStore
 from app.db.sqlite import PostModel, SyncStateModel, create_engine_and_session, init_db
 from app.ingestion.chunking import ChunkRecord, build_post_chunks
 from app.ingestion.github_sync import GitHubSyncClient, build_dry_run_inventory
@@ -27,7 +26,7 @@ from app.ingestion.schemas import EnrichedPost
 from app.ingestion.text_parser import parse_raw_message, resolve_reply_threads
 from app.ingestion.web_extractor import WebExtractor
 from app.utils.persian import normalize_persian_bm25
-from app.utils.retry import DailyCostTracker, retry_async
+from app.utils.retry import DailyCostTracker
 
 
 def _model_to_schema(row: PostModel) -> EnrichedPost:
@@ -57,50 +56,6 @@ def _model_to_schema(row: PostModel) -> EnrichedPost:
     )
 
 
-async def _embed_dense_chunked(
-    client: genai.Client,
-    model: str,
-    dim: int,
-    texts: list[str],
-    max_items: int = 40,
-    max_chars_per_batch: int = 32000,
-) -> tuple[list[list[float]], int]:
-    """Embed texts grouped by character/token budget to stay under Gemini Free Tier TPM limits."""
-    if not texts:
-        return [], 0
-
-    batches: list[list[str]] = []
-    current_batch: list[str] = []
-    current_chars = 0
-    for text in texts:
-        t_len = len(text)
-        if current_batch and (len(current_batch) >= max_items or current_chars + t_len > max_chars_per_batch):
-            batches.append(current_batch)
-            current_batch = []
-            current_chars = 0
-        current_batch.append(text)
-        current_chars += t_len
-    if current_batch:
-        batches.append(current_batch)
-
-    vectors: list[list[float]] = []
-    api_calls = 0
-    for idx, slice_texts in enumerate(batches):
-        if idx > 0:
-            # Gentle pacing between bursts to respect 30k TPM Free Tier
-            await asyncio.sleep(1.5)
-        result = await retry_async(
-            lambda st=slice_texts: client.aio.models.embed_content(
-                model=model,
-                contents=st,
-                config=types.EmbedContentConfig(output_dimensionality=dim),
-            )
-        )
-        vectors.extend(list(emb.values) for emb in result.embeddings)
-        api_calls += 1
-    return vectors, api_calls
-
-
 async def run_sync(
     years: list[int] | None,
     tiers: set[str],
@@ -108,6 +63,7 @@ async def run_sync(
     dry_run: bool,
     verify_query: str | None,
     web_concurrency: int | None,
+    reindex: bool = False,
 ) -> None:
     settings = get_settings()
     if web_concurrency is not None:
@@ -129,34 +85,42 @@ async def run_sync(
         year_payloads.append((meta.year, payload))
 
     if dry_run:
-        inv = build_dry_run_inventory(year_payloads)
+        inv = build_dry_run_inventory(year_payloads, settings=settings)
         print("\n=== DRY-RUN MEDIA & COST INVENTORY ===", flush=True)
         print(f"Years:                     {inv.years}")
         print(f"Total messages:            {inv.total_messages}")
         print(f"Text-only messages:        {inv.text_only_count}")
         print(f"External URL posts:        {inv.external_url_count}")
-        print(f"Photos:                    {inv.photo_count}")
+        print(
+            f"Photos:                    {inv.photo_count} total "
+            f"({inv.actionable_photo_count} actionable, {inv.skipped_banner_photo_count} skipped banners w/ links)"
+        )
         print(f"Audio/Voice:               {inv.audio_count}")
-        print(f"Video/Animations:          {inv.video_count}")
+        print(
+            f"Video/Animations:          {inv.video_count} total "
+            f"({inv.actionable_video_count} actionable videos, {inv.skipped_animation_count} skipped GIFs)"
+        )
+        print(f"Stickers (skipped):        {inv.skipped_sticker_count}")
         print(f"PDFs:                      {inv.pdf_count}")
         print(f"Other files:               {inv.other_file_count}")
         print(f"Polls:                     {inv.poll_count}")
         print(f"Est. audio/video volume:   ~{inv.estimated_audio_video_mb:.1f} MB")
-        print(f"Est. embedding cost:       ~${inv.estimated_embedding_cost_usd:.4f}")
+        print(f"Est. embedding cost:       ${inv.estimated_embedding_cost_usd:.4f} (local fastembed CPU)")
         print(f"Est. multimodal cost:      ~${inv.estimated_multimodal_cost_usd:.4f}")
         print("Dry-run complete. No databases or APIs were mutated.", flush=True)
         return
-
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is required in .env for live embedding and indexing.")
 
     engine, session_maker = create_engine_and_session(settings.sqlite_db_path)
     await init_db(engine)
 
     qdrant = QdrantStore(settings)
     await qdrant.ensure_collection()
+
+    print(f"Loading local embeddings ({settings.embedding_model} + Qdrant/bm25)...", flush=True)
+    dense_encoder = LocalDenseEncoder(model_name=settings.embedding_model)
     bm25 = BM25Encoder()
-    genai_client = genai.Client(api_key=settings.gemini_api_key)
+
+    genai_client = genai.Client(api_key=settings.gemini_api_key) if settings.gemini_api_key else None
     cost_tracker = DailyCostTracker(max_cost_usd=settings.max_daily_ingestion_cost_usd)
 
     web_extractor = WebExtractor(settings, session_maker) if "web" in tiers else None
@@ -190,7 +154,6 @@ async def run_sync(
     for post in parsed_posts:
         prev = existing_by_id.get(post.message_id)
         if prev is not None and prev.raw_hash == post.raw_hash:
-            # Preserve prior extractions across layered --tiers runs
             if prev.web_extractions and not post.web_extractions:
                 post.web_extractions = list(prev.web_extractions)
             if prev.media_extractions and not post.media_extractions:
@@ -198,7 +161,7 @@ async def run_sync(
 
         needs_web = "web" in tiers and bool(post.external_urls) and not (prev and prev.web_extractions)
         needs_media = bool(tiers & {"image", "file", "audio", "video"}) and not (prev and prev.media_extractions)
-        if prev is None or prev.raw_hash != post.raw_hash or prev.is_dirty or needs_web or needs_media:
+        if reindex or prev is None or prev.raw_hash != post.raw_hash or prev.is_dirty or needs_web or needs_media:
             posts_to_index.append(post)
 
     parsed_ids = {p.message_id for p in posts_to_index}
@@ -215,7 +178,6 @@ async def run_sync(
 
     batch_size = settings.sqlite_batch_size
     total_batches = max(1, (total_to_index + batch_size - 1) // batch_size)
-    total_embed_calls = 0
     total_chunks_indexed = 0
     indexed_posts = 0
 
@@ -237,7 +199,6 @@ async def run_sync(
 
         await asyncio.gather(*(_enrich_one(p) for p in batch))
 
-        # Build chunks for the entire batch and embed in large batches (max 80 per call)
         per_post_chunks: list[tuple[EnrichedPost, list[ChunkRecord]]] = []
         all_dense_texts: list[str] = []
         all_bm25_texts: list[str] = []
@@ -248,15 +209,8 @@ async def run_sync(
                 all_dense_texts.append(ch.dense_text)
                 all_bm25_texts.append(ch.bm25_text)
 
-        cost_tracker.record(len(all_dense_texts) * 0.00001)
-        all_dense_vecs, embed_calls = await _embed_dense_chunked(
-            genai_client,
-            settings.embedding_model,
-            settings.embedding_dim,
-            all_dense_texts,
-        )
-        all_sparse_vecs = bm25.encode_batch(all_bm25_texts)
-        total_embed_calls += embed_calls
+        all_dense_vecs = await asyncio.to_thread(dense_encoder.encode_passages, all_dense_texts)
+        all_sparse_vecs = await asyncio.to_thread(bm25.encode_batch, all_bm25_texts)
         total_chunks_indexed += len(all_dense_texts)
 
         offset = 0
@@ -304,8 +258,7 @@ async def run_sync(
         indexed_posts += len(batch)
         print(
             f"Batch {batch_idx}/{total_batches}: indexed {indexed_posts}/{total_to_index} posts "
-            f"({total_chunks_indexed} chunks, {total_embed_calls} embed API calls, "
-            f"est. spend=${cost_tracker.spent_usd:.4f})",
+            f"({total_chunks_indexed} chunks, local E5 $0.00)",
             flush=True,
         )
 
@@ -322,11 +275,9 @@ async def run_sync(
         await session.commit()
 
     if verify_query:
-        dense_q_list, _ = await _embed_dense_chunked(
-            genai_client, settings.embedding_model, settings.embedding_dim, [verify_query]
-        )
-        sparse_q = bm25.encode_batch([normalize_persian_bm25(verify_query)])[0]
-        hits = await qdrant.hybrid_search(dense_q_list[0], sparse_q, limit=3)
+        dense_q = (await asyncio.to_thread(dense_encoder.encode_queries, [verify_query]))[0]
+        sparse_q = (await asyncio.to_thread(bm25.encode_batch, [normalize_persian_bm25(verify_query)]))[0]
+        hits = await qdrant.hybrid_search(dense_q, sparse_q, limit=3)
         print(f"\nTop hits for '{verify_query}':", flush=True)
         for hit in hits:
             p = hit["payload"]
@@ -336,7 +287,7 @@ async def run_sync(
     await engine.dispose()
     print(
         f"Sync completed successfully: {indexed_posts} posts, {total_chunks_indexed} chunks, "
-        f"{total_embed_calls} Gemini embed API calls, est. spend=${cost_tracker.spent_usd:.4f}.",
+        f"API spend=${cost_tracker.spent_usd:.4f}.",
         flush=True,
     )
 
@@ -349,10 +300,11 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Print media inventory & cost estimate only")
     parser.add_argument("--verify-query", type=str, default=None, help="Optional hybrid search check after sync")
     parser.add_argument("--web-concurrency", type=int, default=10, help="Concurrent web extractions (default: 10)")
+    parser.add_argument("--reindex", action="store_true", help="Force re-chunking & Qdrant upsert preserving cached extractions")
     args = parser.parse_args()
 
     tiers = {t.strip().lower() for t in args.tiers.split(",") if t.strip()}
-    asyncio.run(run_sync(args.years, tiers, args.limit, args.dry_run, args.verify_query, args.web_concurrency))
+    asyncio.run(run_sync(args.years, tiers, args.limit, args.dry_run, args.verify_query, args.web_concurrency, args.reindex))
 
 
 if __name__ == "__main__":

@@ -15,12 +15,24 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # LLM & Multimodal APIs
+    # LLM & Multimodal Providers
+    llm_provider: Literal["gemini", "openai_compat"] = "gemini"
     gemini_api_key: str = ""
     primary_llm_model: str = "gemini-2.5-flash"
     fast_llm_model: str = "gemini-2.5-flash"
-    embedding_model: str = "gemini-embedding-001"
-    embedding_dim: int = 768
+
+    # Optional OpenAI-Compatible Free-Tier Provider (Groq, OpenRouter :free)
+    openai_compat_base_url: str = ""
+    openai_compat_api_key: str = ""
+    openai_compat_model: str = ""
+
+    # Optional Groq Whisper for Ongoing Audio/Voice Transcription
+    groq_api_key: str = ""
+    groq_whisper_model: str = "whisper-large-v3-turbo"
+
+    # Zero-Cost Local Embeddings (fastembed CPU)
+    embedding_model: str = "intfloat/multilingual-e5-large"
+    embedding_dim: int = 1024
 
     # Optional Pinned Rerankers
     jina_api_key: str = ""
@@ -41,7 +53,7 @@ class Settings(BaseSettings):
     qdrant_mode: Literal["server", "local"] = "server"
     qdrant_path: str = "./data/qdrant"
     qdrant_url: str = "http://localhost:6333"
-    qdrant_collection_name: str = "devtwitter_gemini_emb_001"
+    qdrant_collection_name: str = "devtwitter_multilingual_e5_large"
 
     # Backend, Auth & Rate Limiting
     backend_api_url: str = "http://localhost:8000"
@@ -57,10 +69,14 @@ class Settings(BaseSettings):
     # RAG Tuning
     reaction_boost_weight: float = 0.05
 
-    # Ingestion & Split Cost Controls
+    # Smart Media Filtering & Cost Controls
     max_concurrent_extractions: int = 5
     web_fetch_timeout_seconds: int = 15
     max_media_size_mb: int = 50
+    skip_animations: bool = True
+    image_ocr_max_caption_chars: int = 300
+    skip_banner_images_with_links: bool = True
+    video_extract_mode: Literal["audio_keyframes", "raw_upload"] = "audio_keyframes"
     max_daily_chat_cost_usd: float = 5.0
     max_daily_ingestion_cost_usd: float = 10.0
 

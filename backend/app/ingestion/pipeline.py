@@ -25,6 +25,8 @@ async def enrich_post_with_extractors(
             raw_msg=raw_msg,
             media_domain=media_domain,
             tiers=tiers,
+            clean_text=post.clean_text,
+            external_urls=post.external_urls,
         )
 
     # Refresh BM25-ready normalized_text with extracted media summaries

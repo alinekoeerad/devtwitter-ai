@@ -1,12 +1,41 @@
-"""Qdrant hybrid vector store (Dense + Normalized Sparse BM25) with stale-point cleanup."""
+"""Qdrant hybrid vector store (Local E5-Large Dense + Normalized Sparse BM25) with stale-point cleanup."""
 
 from typing import Any
 
-from fastembed import SparseTextEmbedding
+from fastembed import SparseTextEmbedding, TextEmbedding
 from qdrant_client import AsyncQdrantClient, models
 
 from app.config import Settings
 from app.ingestion.chunking import ChunkRecord
+
+
+class LocalDenseEncoder:
+    """Zero-cost local dense encoder via fastembed (auto-uses CUDA GPU on Colab/Kaggle if present)."""
+
+    def __init__(self, model_name: str = "intfloat/multilingual-e5-large") -> None:
+        providers = None
+        try:
+            import onnxruntime as ort
+
+            available = ort.get_available_providers()
+            if "CUDAExecutionProvider" in available:
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        except Exception:  # noqa: BLE001
+            providers = None
+
+        self._model = TextEmbedding(model_name=model_name, providers=providers)
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        """Embed document passages using E5 passage prefix."""
+        if not texts:
+            return []
+        return [vec.tolist() for vec in self._model.passage_embed(texts)]
+
+    def encode_queries(self, texts: list[str]) -> list[list[float]]:
+        """Embed search queries using E5 query prefix."""
+        if not texts:
+            return []
+        return [vec.tolist() for vec in self._model.query_embed(texts)]
 
 
 class BM25Encoder:

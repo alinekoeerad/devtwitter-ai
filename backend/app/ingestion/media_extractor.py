@@ -1,16 +1,18 @@
-"""Idempotent multimodal extractor for Images, Audio, Video, PDFs, Text/Code, and Archives."""
+"""Idempotent multimodal extractor with smart pre-filtering, Groq Whisper, ffmpeg, and Gemini Flash."""
 
 import asyncio
 import hashlib
 import os
+import shutil
+import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
-import fitz  # PyMuPDF
 import httpx
+import pymupdf
 from google import genai
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,12 +24,38 @@ from app.utils.security import safe_async_get, safe_extract_archive_summary
 
 _MIN_IMAGE_BYTES = 3072
 _ARCHIVE_SUFFIXES = (".zip", ".tar.gz", ".tgz")
-_TEXT_SUFFIXES = (".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".py", ".js", ".ts", ".sh")
+_TEXT_SUFFIXES = (".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".py", ".ts", ".js", ".sh")
 
 
 def media_sha256(media_path: str, media_type: str) -> str:
     """Compute stable cache key for a Telegram media attachment."""
     return hashlib.sha256(f"{media_path}:{media_type}".encode("utf-8")).hexdigest()
+
+
+def should_extract_media(
+    raw_msg: dict[str, Any],
+    clean_text: str,
+    external_urls: list[str],
+    settings: Settings,
+) -> tuple[bool, str]:
+    """Smart pre-filtering to skip low-value GIFs/stickers and long-caption news banners."""
+    media_type = str(raw_msg.get("media_type") or "")
+    if media_type == "sticker":
+        return False, "skipped_sticker"
+    if media_type == "animation" and settings.skip_animations:
+        return False, "skipped_animation"
+
+    mime_type = str(raw_msg.get("mime_type") or "")
+    is_image = bool(raw_msg.get("photo")) or mime_type.startswith("image/")
+    if (
+        is_image
+        and settings.skip_banner_images_with_links
+        and bool(external_urls)
+        and len(clean_text or "") > settings.image_ocr_max_caption_chars
+    ):
+        return False, "skipped_banner_with_link"
+
+    return True, "actionable"
 
 
 class MediaExtractor:
@@ -37,7 +65,7 @@ class MediaExtractor:
         self,
         settings: Settings,
         session_maker: async_sessionmaker[AsyncSession],
-        genai_client: genai.Client,
+        genai_client: genai.Client | None,
         cost_tracker: DailyCostTracker,
     ) -> None:
         self.settings = settings
@@ -51,9 +79,31 @@ class MediaExtractor:
         raw_msg: dict[str, Any],
         media_domain: str,
         tiers: set[str],
+        clean_text: str = "",
+        external_urls: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Extract all applicable media attachments for a message according to active tiers."""
+        """Extract all applicable media attachments for a message according to active tiers & filters."""
         results: list[dict[str, Any]] = []
+        urls = external_urls or []
+
+        media_type = str(raw_msg.get("media_type") or "")
+        if media_type == "sticker":
+            emoji = raw_msg.get("sticker_emoji") or ""
+            if emoji:
+                results.append(
+                    {
+                        "type": "sticker",
+                        "filename": str(raw_msg.get("file_name") or "sticker"),
+                        "ocr_or_transcript": "",
+                        "summary": f"Sticker: {emoji}",
+                        "status": "ok",
+                    }
+                )
+            return results
+
+        allowed, reason = should_extract_media(raw_msg, clean_text, urls, self.settings)
+        if not allowed:
+            return [{"type": media_type or "photo", "filename": "", "ocr_or_transcript": "", "summary": "", "status": reason}]
 
         photo_path = raw_msg.get("photo")
         if photo_path and "image" in tiers:
@@ -69,23 +119,8 @@ class MediaExtractor:
 
         file_path = raw_msg.get("file")
         if file_path:
-            media_type = str(raw_msg.get("media_type") or "")
             mime_type = str(raw_msg.get("mime_type") or "")
             filename = str(raw_msg.get("file_name") or Path(str(file_path)).name)
-
-            if media_type == "sticker":
-                emoji = raw_msg.get("sticker_emoji") or ""
-                if emoji:
-                    results.append(
-                        {
-                            "type": "sticker",
-                            "filename": filename,
-                            "ocr_or_transcript": "",
-                            "summary": f"Sticker: {emoji}",
-                            "status": "ok",
-                        }
-                    )
-                return results
 
             is_audio = media_type in {"voice_message", "audio_file"} or mime_type.startswith("audio/")
             is_video = media_type in {"video_file", "animation"} or mime_type.startswith("video/")
@@ -151,10 +186,10 @@ class MediaExtractor:
 
             if media_type in {"photo", "image"}:
                 ocr_or_transcript, summary = await self._process_image(data, mime_type)
-            elif media_type in {"audio", "video"}:
-                ocr_or_transcript, summary = await self._process_av_via_files_api(
-                    data, media_type, mime_type, filename
-                )
+            elif media_type == "audio":
+                ocr_or_transcript, summary = await self._process_audio(data, mime_type, filename)
+            elif media_type == "video":
+                ocr_or_transcript, summary = await self._process_video(data, mime_type, filename)
             else:
                 ocr_or_transcript, summary = await self._process_document(data, mime_type, filename)
         except Exception as exc:  # noqa: BLE001
@@ -188,6 +223,8 @@ class MediaExtractor:
     async def _process_image(self, data: bytes, mime_type: str) -> tuple[str, str]:
         if len(data) < _MIN_IMAGE_BYTES:
             return "", ""
+        if self.genai_client is None:
+            raise RuntimeError("GEMINI_API_KEY is required for online Vision OCR (or use offline MediaCache).")
 
         self.cost_tracker.record(0.0003)
         prompt = (
@@ -196,7 +233,7 @@ class MediaExtractor:
             "2) Provide a concise technical summary in Persian explaining diagrams, UI, or tools shown."
         )
         resp = await retry_async(
-            lambda: self.genai_client.aio.models.generate_content(
+            lambda: self.genai_client.aio.models.generate_content(  # type: ignore[union-attr]
                 model=self.settings.fast_llm_model,
                 contents=[
                     types.Part.from_bytes(data=data, mime_type=mime_type or "image/jpeg"),
@@ -204,12 +241,76 @@ class MediaExtractor:
                 ],
             )
         )
-        text = (resp.text or "").strip()
-        return text, ""
+        return (resp.text or "").strip(), ""
+
+    async def _transcribe_groq_whisper(self, data: bytes, filename: str, mime_type: str) -> str:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await retry_async(
+                lambda: client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {self.settings.groq_api_key}"},
+                    data={"model": self.settings.groq_whisper_model},
+                    files={"file": (filename, data, mime_type or "audio/ogg")},
+                )
+            )
+            resp.raise_for_status()
+            return (resp.json().get("text") or "").strip()
+
+    async def _process_audio(self, data: bytes, mime_type: str, filename: str) -> tuple[str, str]:
+        if self.settings.groq_api_key:
+            transcript = await self._transcribe_groq_whisper(data, filename, mime_type)
+            return transcript, ""
+        return await self._process_av_via_files_api(data, "audio", mime_type, filename)
+
+    async def _process_video(self, data: bytes, mime_type: str, filename: str) -> tuple[str, str]:
+        if self.settings.video_extract_mode == "raw_upload":
+            return await self._process_av_via_files_api(data, "video", mime_type, filename)
+
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError("ffmpeg not found on PATH for audio_keyframes video extraction.")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video_path = Path(tmpdir) / (Path(filename).name or "video.mp4")
+            audio_path = Path(tmpdir) / "audio.mp3"
+            video_path.write_bytes(data)
+
+            # Extract audio track
+            await asyncio.to_thread(
+                subprocess.run,
+                ["ffmpeg", "-y", "-i", str(video_path), "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(audio_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+            # Sample up to 3 keyframes
+            await asyncio.to_thread(
+                subprocess.run,
+                ["ffmpeg", "-y", "-i", str(video_path), "-vf", "fps=1/10", "-vframes", "3", str(Path(tmpdir) / "frame_%02d.jpg")],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+            parts: list[str] = []
+            if audio_path.exists() and audio_path.stat().st_size > 1024:
+                audio_text, _ = await self._process_audio(audio_path.read_bytes(), "audio/mpeg", "audio.mp3")
+                if audio_text:
+                    parts.append(f"Audio Transcript:\n{audio_text}")
+
+            for frame_file in sorted(Path(tmpdir).glob("frame_*.jpg"))[:3]:
+                if self.genai_client is not None:
+                    frame_text, _ = await self._process_image(frame_file.read_bytes(), "image/jpeg")
+                    if frame_text:
+                        parts.append(f"Keyframe ({frame_file.name}):\n{frame_text}")
+
+            return "\n\n".join(parts).strip(), ""
 
     async def _process_av_via_files_api(
         self, data: bytes, media_type: str, mime_type: str, filename: str
     ) -> tuple[str, str]:
+        if self.genai_client is None:
+            raise RuntimeError("GEMINI_API_KEY is required for Gemini Files API extraction.")
         self.cost_tracker.record(0.001 if media_type == "audio" else 0.004)
         suffix = Path(filename).suffix or (".ogg" if media_type == "audio" else ".mp4")
         tmp_path = ""
@@ -220,7 +321,7 @@ class MediaExtractor:
                 tmp_path = tmp.name
 
             uploaded = await retry_async(
-                lambda: self.genai_client.aio.files.upload(
+                lambda: self.genai_client.aio.files.upload(  # type: ignore[union-attr]
                     file=tmp_path,
                     config=types.UploadFileConfig(mime_type=mime_type),
                 )
@@ -230,7 +331,7 @@ class MediaExtractor:
                 "points, tools, or visual demonstrations shown in Persian."
             )
             resp = await retry_async(
-                lambda: self.genai_client.aio.models.generate_content(
+                lambda: self.genai_client.aio.models.generate_content(  # type: ignore[union-attr]
                     model=self.settings.fast_llm_model,
                     contents=[uploaded, prompt],
                 )
@@ -253,7 +354,7 @@ class MediaExtractor:
 
         if mime_type == "application/pdf" or lower.endswith(".pdf"):
             def _extract_pdf() -> tuple[str, int, bytes | None]:
-                doc = fitz.open(stream=data, filetype="pdf")
+                doc = pymupdf.open(stream=data, filetype="pdf")
                 pages_text = [page.get_text("text") for page in doc]
                 full_text = "\n\n".join(pages_text).strip()
                 avg_chars = len(full_text) / max(len(doc), 1)
@@ -261,7 +362,7 @@ class MediaExtractor:
                 return full_text, len(doc), first_page_png
 
             pdf_text, _page_count, fallback_png = await asyncio.to_thread(_extract_pdf)
-            if fallback_png is not None:
+            if fallback_png is not None and self.genai_client is not None:
                 ocr_text, _ = await self._process_image(fallback_png, "image/png")
                 return f"{pdf_text}\n\n{ocr_text}".strip(), ""
             return pdf_text[:20000], ""
