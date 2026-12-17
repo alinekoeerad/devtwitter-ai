@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  Download,
   KeyRound,
   Moon,
   PanelRight,
@@ -18,12 +20,16 @@ import {
   type QuotaStatus,
   type SourceItem,
   type StoredSessionSummary,
+  clearAllStoredSessions,
+  deleteStoredSession,
+  exportChatToMarkdown,
   fetchArchiveStats,
   fetchQuotaStatus,
   getOrCreateSessionId,
   loadAuthSettings,
   loadStoredSessions,
   loadUiPrefs,
+  renameStoredSession,
   resetSessionId,
   saveByokSettings,
   saveOwnerKey,
@@ -31,6 +37,7 @@ import {
   saveUiPrefs,
   setActiveSessionId,
   streamChat,
+  togglePinStoredSession,
 } from "@/lib/api";
 import { ApiSettingsModal } from "./ApiSettingsModal";
 import { DevTwitterLogo } from "./DevTwitterLogo";
@@ -84,10 +91,21 @@ export function ChatWindow() {
   const [byokStorage, setByokStorage] = useState<KeyStorageMode>("local");
   const [ownerKey, setOwnerKey] = useState("");
 
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2200);
+  };
 
   useEffect(() => {
     const sid = getOrCreateSessionId();
@@ -105,10 +123,7 @@ export function ChatWindow() {
     setByokStorage(auth.byokStorage);
     setOwnerKey(auth.ownerKey);
 
-    fetchArchiveStats()
-      .then(setStats)
-      .catch(() => {});
-
+    fetchArchiveStats().then(setStats).catch(() => {});
     fetchQuotaStatus({
       geminiApiKey: auth.geminiApiKey,
       ownerKey: auth.ownerKey,
@@ -118,8 +133,10 @@ export function ChatWindow() {
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isStreaming]);
+    if (isNearBottom) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, isStreaming, isNearBottom]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -138,6 +155,18 @@ export function ChatWindow() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [theme]);
+
+  const handleChatScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsNearBottom(distance < 110);
+  };
+
+  const scrollToBottom = () => {
+    setIsNearBottom(true);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -166,6 +195,7 @@ export function ChatWindow() {
     setActivePostId(null);
     setActiveSources([]);
     setMobileSidebarOpen(false);
+    setIsNearBottom(true);
     setTimeout(() => heroInputRef.current?.focus(), 60);
   };
 
@@ -175,6 +205,7 @@ export function ChatWindow() {
     setSessionId(sess.sessionId);
     setMessages(sess.messages);
     setActivePostId(null);
+    setIsNearBottom(true);
   };
 
   const toggleContentType = (ct: string) => {
@@ -199,48 +230,29 @@ export function ChatWindow() {
     setSessions(updated);
   };
 
-  const handleSend = async (overrideText?: string) => {
-    const text = (overrideText ?? input).trim();
-    if (!text || isStreaming) return;
-
-    const activeSid = sessionId || getOrCreateSessionId();
-    if (!sessionId) setSessionId(activeSid);
-
-    const userMsg: ChatMessageItem = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: text,
-    };
-    const assistantId = `a-${Date.now()}`;
-    const placeholder: ChatMessageItem = {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      sources: [],
-    };
-
-    const nextBase = [...messages, userMsg, placeholder];
-    setMessages(nextBase);
-    if (!overrideText) {
-      setInput("");
-      if (chatInputRef.current) chatInputRef.current.style.height = "auto";
-    }
+  const streamTurn = async (
+    queryText: string,
+    activeSid: string,
+    baseMessages: ChatMessageItem[],
+    assistantId: string,
+    activeFilters: ChatFilters
+  ) => {
     setIsStreaming(true);
+    setIsNearBottom(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
-
-    let latestMsgs = nextBase;
+    let latestMsgs = baseMessages;
 
     await streamChat(
-      text,
+      queryText,
       activeSid,
-      filters,
+      activeFilters,
       {
         onToken: (tok) => {
           setMessages((prev) => {
             latestMsgs = prev.map((m) =>
-              m.id === assistantId ? { ...m, content: m.content + tok } : m
+              m.id === assistantId ? { ...m, content: m.content + tok, isError: false } : m
             );
             return latestMsgs;
           });
@@ -261,7 +273,10 @@ export function ChatWindow() {
           });
         },
         onQuotaExceeded: () => {
-          setMessages((prev) => prev.filter((m) => m.id !== assistantId && m.id !== userMsg.id));
+          setMessages((prev) => {
+            latestMsgs = prev.filter((m) => m.id !== assistantId);
+            return latestMsgs;
+          });
           setQuota((q) => (q ? { ...q, remaining: 0 } : q));
           setApiModalOpen(true);
         },
@@ -269,7 +284,11 @@ export function ChatWindow() {
           setMessages((prev) => {
             latestMsgs = prev.map((m) =>
               m.id === assistantId
-                ? { ...m, content: `خطا در ارتباط با سرور: ${err.message}` }
+                ? {
+                    ...m,
+                    content: `خطا در ارتباط با سرور: ${err.message}`,
+                    isError: true,
+                  }
                 : m
             );
             return latestMsgs;
@@ -289,6 +308,106 @@ export function ChatWindow() {
     persistMessagesToHistory(activeSid, latestMsgs);
   };
 
+  const handleSend = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
+    if (!text || isStreaming) return;
+
+    const activeSid = sessionId || getOrCreateSessionId();
+    if (!sessionId) setSessionId(activeSid);
+
+    const appliedFilters: ChatFilters = {
+      year: filters.year ?? null,
+      content_types: [...(filters.content_types ?? [])],
+    };
+
+    const userMsg: ChatMessageItem = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      content: text,
+      appliedFilters,
+    };
+    const assistantId = `a-${Date.now()}`;
+    const placeholder: ChatMessageItem = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      sources: [],
+    };
+
+    const nextBase = [...messages, userMsg, placeholder];
+    setMessages(nextBase);
+    if (!overrideText) {
+      setInput("");
+      if (chatInputRef.current) chatInputRef.current.style.height = "auto";
+    }
+
+    await streamTurn(text, activeSid, nextBase, assistantId, appliedFilters);
+  };
+
+  const handleRegenerateInPlace = async (assistantIdx: number) => {
+    if (isStreaming) return;
+    let userMsg: ChatMessageItem | null = null;
+    for (let i = assistantIdx - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        userMsg = messages[i];
+        break;
+      }
+    }
+    if (!userMsg) return;
+
+    const activeSid = sessionId || getOrCreateSessionId();
+    const targetId = messages[assistantIdx].id;
+    const resetMsgs = messages.map((m, idx) =>
+      idx === assistantIdx ? { ...m, content: "", sources: [], metadata: undefined, isError: false } : m
+    );
+    setMessages(resetMsgs);
+    await streamTurn(
+      userMsg.content,
+      activeSid,
+      resetMsgs,
+      targetId,
+      userMsg.appliedFilters ?? filters
+    );
+  };
+
+  const handleEditUserMessage = async (userIdx: number, newText: string) => {
+    if (isStreaming) return;
+    const activeSid = sessionId || getOrCreateSessionId();
+    const targetUser = messages[userIdx];
+    const updatedUser: ChatMessageItem = { ...targetUser, content: newText };
+    const assistantId = `a-${Date.now()}`;
+    const placeholder: ChatMessageItem = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      sources: [],
+    };
+    const truncated = [...messages.slice(0, userIdx), updatedUser, placeholder];
+    setMessages(truncated);
+    await streamTurn(
+      newText,
+      activeSid,
+      truncated,
+      assistantId,
+      targetUser.appliedFilters ?? filters
+    );
+  };
+
+  const handleExportMarkdown = () => {
+    if (messages.length === 0) return;
+    const currentSession = sessions.find((s) => s.sessionId === sessionId);
+    const title = currentSession?.title || messages[0]?.content.slice(0, 50) || "devtwitter-chat";
+    const md = exportChatToMarkdown(title, messages);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `devtwitter-${sessionId.slice(0, 8)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("فایل Markdown دانلود شد ✓");
+  };
+
   const handleStopStream = () => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -299,19 +418,9 @@ export function ChatWindow() {
     if (sourcesContext && sourcesContext.length > 0) {
       setActiveSources(sourcesContext);
     } else {
-      const allSources = messages.flatMap((m) => m.sources ?? []);
-      setActiveSources(allSources);
+      setActiveSources(messages.flatMap((m) => m.sources ?? []));
     }
     setActivePostId(postId);
-  };
-
-  const handleRegenerate = (assistantIdx: number) => {
-    for (let i = assistantIdx - 1; i >= 0; i--) {
-      if (messages[i].role === "user") {
-        handleSend(messages[i].content);
-        break;
-      }
-    }
   };
 
   const handleAutoGrow = (el: HTMLTextAreaElement) => {
@@ -370,7 +479,6 @@ export function ChatWindow() {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-app text-main">
-      {/* Sidebar */}
       <FilterSidebar
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
@@ -379,6 +487,26 @@ export function ChatWindow() {
         sessions={sessions}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewChat}
+        onTogglePin={(sid) => {
+          const next = togglePinStoredSession(sid);
+          setSessions(next);
+          showToast("وضعیت پین گفتگو تغییر کرد");
+        }}
+        onRenameSession={(sid, title) => {
+          setSessions(renameStoredSession(sid, title));
+          showToast("نام گفتگو تغییر یافت ✓");
+        }}
+        onDeleteSession={(sid) => {
+          const next = deleteStoredSession(sid);
+          setSessions(next);
+          if (sid === sessionId) handleNewChat();
+          showToast("گفتگو حذف شد");
+        }}
+        onClearAll={() => {
+          setSessions(clearAllStoredSessions());
+          handleNewChat();
+          showToast("تاریخچه گفتگوها پاک شد");
+        }}
         stats={stats}
         quota={quota}
         onOpenApiModal={() => setApiModalOpen(true)}
@@ -386,7 +514,6 @@ export function ChatWindow() {
 
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0 h-full relative">
-        {/* Top Header */}
         <header className="h-12 px-4 border-b border-subtle bg-header backdrop-blur flex items-center justify-between shrink-0 z-10">
           <div className="flex items-center gap-2">
             <button
@@ -406,13 +533,24 @@ export function ChatWindow() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Show Quota Pill in header only on mobile OR when desktop sidebar is collapsed */}
+            {!isHero && (
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                className="px-2.5 py-1.5 rounded-lg glass-panel hover:border-[var(--accent-border)] flex items-center gap-1.5 text-xs text-secondary hover:text-main transition"
+                title="خروجی Markdown از گفتگو"
+              >
+                <Download className="w-3.5 h-3.5 text-accent" />
+                <span className="hidden sm:inline">خروجی MD</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setApiModalOpen(true)}
               className={`${
                 sidebarCollapsed ? "flex" : "flex lg:hidden"
-              } px-2.5 py-1 rounded-lg bg-surface border border-subtle hover:border-[var(--accent-border)] items-center gap-1.5 text-xs transition`}
+              } px-2.5 py-1 rounded-lg glass-panel hover:border-[var(--accent-border)] items-center gap-1.5 text-xs transition`}
               title="مدیریت سهمیه و کلید شخصی Gemini"
             >
               <KeyRound className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -432,7 +570,7 @@ export function ChatWindow() {
             <button
               type="button"
               onClick={toggleTheme}
-              className="px-2.5 py-1.5 rounded-lg bg-surface border border-subtle hover:border-[var(--border-strong)] flex items-center gap-1.5 text-xs text-secondary hover:text-main transition"
+              className="px-2.5 py-1.5 rounded-lg glass-panel hover:border-[var(--border-strong)] flex items-center gap-1.5 text-xs text-secondary hover:text-main transition"
               title="تغییر تم تیره / روشن"
             >
               {theme === "dark" ? (
@@ -449,7 +587,8 @@ export function ChatWindow() {
 
         {/* HERO SEARCH OR CHAT */}
         {isHero ? (
-          <section className="relative flex-1 flex flex-col items-center justify-start sm:justify-center px-4 py-8 overflow-y-auto min-h-0">
+          <section className="relative flex-1 flex flex-col items-center justify-start sm:justify-center px-4 py-10 overflow-y-auto min-h-0">
+            <div className="hero-ambient-glow" aria-hidden="true" />
             <div className="hero-binary-bg" dir="ltr" aria-hidden="true">
               1101101101010010100100000011001001100001010110100101001011100110010101
               <br />
@@ -462,16 +601,16 @@ export function ChatWindow() {
               0110010101110100101101100011011100110010011010101001101001001110010110
             </div>
 
-            <div className="relative z-10 w-full max-w-2xl space-y-6">
-              <div className="text-center space-y-3">
-                <div className="mx-auto w-16 h-16 rounded-2xl bg-surface border border-subtle flex items-center justify-center p-2 shadow-sm">
+            <div className="relative z-10 w-full max-w-2xl space-y-7">
+              <div className="text-center space-y-3.5">
+                <div className="mx-auto w-16 h-16 rounded-2xl glass-panel flex items-center justify-center p-2">
                   <DevTwitterLogo className="w-12 h-12" />
                 </div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-accent text-xs font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
                   جستجوی معنایی در آرشیو <span className="font-mono" dir="ltr">@DevTwitter</span>
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-main">
+                <h1 className="hero-headline text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
                   از آرشیو {stats ? `${stats.total_posts.toLocaleString("fa-IR")}+` : "۱۰,۰۵۰+"} پست برنامه‌نویسی بپرسید
                 </h1>
                 <p className="text-sm text-muted max-w-lg mx-auto leading-relaxed">
@@ -508,11 +647,11 @@ export function ChatWindow() {
                 </div>
               )}
 
-              <div className="composer-box rounded-2xl p-3.5 space-y-3 shadow-sm">
+              <div className="flagship-composer rounded-2xl p-4 space-y-3">
                 <textarea
                   ref={heroInputRef}
                   rows={2}
-                  dir="auto"
+                  dir={input.trim() ? "auto" : "rtl"}
                   value={input}
                   onChange={(e) => {
                     setInput(e.target.value);
@@ -543,24 +682,28 @@ export function ChatWindow() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.title}
                     type="button"
                     onClick={() => handleSend(item.query)}
-                    className="source-card rounded-xl p-3 text-right space-y-1"
+                    className="glass-panel hover:border-[var(--accent-border)] rounded-xl p-3.5 text-right space-y-1 transition"
                   >
                     <div className="text-xs font-semibold text-main">{item.title}</div>
-                    <div className="text-[11px] text-muted">{item.subtitle}</div>
+                    <div className="text-[11px] text-muted leading-relaxed">{item.subtitle}</div>
                   </button>
                 ))}
               </div>
             </div>
           </section>
         ) : (
-          <section className="flex-1 flex flex-col min-h-0">
-            <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+          <section className="flex-1 flex flex-col min-h-0 relative">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleChatScroll}
+              className="flex-1 overflow-y-auto px-4 sm:px-8 py-6"
+            >
               <div className="max-w-3xl mx-auto space-y-8">
                 {isFreeExhausted && (
                   <div
@@ -600,23 +743,40 @@ export function ChatWindow() {
                     onInspectPost={(pid) => handleInspectPost(pid, msg.sources)}
                     onRegenerate={
                       msg.role === "assistant" && !isStreaming
-                        ? () => handleRegenerate(idx)
+                        ? () => handleRegenerateInPlace(idx)
                         : undefined
                     }
+                    onEditMessage={
+                      msg.role === "user" && !isStreaming
+                        ? (newText) => handleEditUserMessage(idx, newText)
+                        : undefined
+                    }
+                    onNotify={showToast}
                   />
                 ))}
                 <div ref={bottomRef} />
               </div>
             </div>
 
-            {/* Sticky Bottom Auto-Grow Composer */}
+            {!isNearBottom && (
+              <button
+                type="button"
+                onClick={scrollToBottom}
+                className="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 glass-panel w-9 h-9 rounded-full flex items-center justify-center hover:border-[var(--accent-border)] transition"
+                title="بازگشت به پایین"
+              >
+                <ArrowDown className="w-4 h-4 text-accent" />
+              </button>
+            )}
+
+            {/* Sticky Bottom Auto-Grow Command Bar */}
             <div className="px-4 sm:px-8 pb-4 pt-2 bg-app shrink-0">
-              <div className="max-w-3xl mx-auto composer-box rounded-2xl p-2.5 space-y-2">
+              <div className="max-w-3xl mx-auto flagship-composer rounded-2xl p-2.5 space-y-2">
                 <div className="flex items-end gap-2">
                   <textarea
                     ref={chatInputRef}
                     rows={1}
-                    dir="auto"
+                    dir={input.trim() ? "auto" : "rtl"}
                     value={input}
                     onChange={(e) => {
                       setInput(e.target.value);
@@ -666,7 +826,13 @@ export function ChatWindow() {
         )}
       </div>
 
-      {/* Post Inspector Drawer */}
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-5 left-5 z-50 glass-panel px-3.5 py-2 rounded-xl text-xs font-medium text-main border-[var(--accent-border)] shadow-xl">
+          {toastMsg}
+        </div>
+      )}
+
       <PostInspectorDrawer
         activePostId={activePostId}
         sources={activeSources}
@@ -674,7 +840,6 @@ export function ChatWindow() {
         onClose={() => setActivePostId(null)}
       />
 
-      {/* BYOK + Owner + Dynamic Gemini Models Modal */}
       <ApiSettingsModal
         isOpen={apiModalOpen}
         onClose={() => setApiModalOpen(false)}

@@ -18,6 +18,7 @@ import {
   type QuotaStatus,
   fetchGeminiModels,
   fetchQuotaStatus,
+  formatResetTimeFa,
 } from "@/lib/api";
 
 interface ApiSettingsModalProps {
@@ -32,12 +33,6 @@ interface ApiSettingsModalProps {
   onRemoveByok: () => void;
   onSaveOwnerKey: (ownerKey: string) => void;
   onQuotaRefresh: (q: QuotaStatus) => void;
-}
-
-function formatResetTime(seconds: number): string {
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  return `${hrs.toLocaleString("fa-IR")}:${String(mins).padStart(2, "0")}`;
 }
 
 export function ApiSettingsModal({
@@ -221,7 +216,7 @@ export function ApiSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="api-modal-title"
-        className="relative z-10 w-full max-w-md rounded-2xl bg-surface border border-subtle overflow-hidden shadow-2xl"
+        className="relative z-10 w-full max-w-md rounded-2xl glass-panel overflow-hidden"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-subtle flex items-center justify-between gap-2">
@@ -323,7 +318,7 @@ export function ApiSettingsModal({
                   : `${remaining.toLocaleString("fa-IR")} از ${limit.toLocaleString("fa-IR")} سوال باقی‌مانده`}
               </span>
               {quota && quota.mode === "free" && (
-                <span>بازنشانی: {formatResetTime(quota.reset_in_seconds)}</span>
+                <span>بازنشانی: {formatResetTimeFa(quota.reset_in_seconds)}</span>
               )}
             </div>
           </div>

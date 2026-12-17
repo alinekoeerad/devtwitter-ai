@@ -1,10 +1,10 @@
 "use client";
 
-import { Children, isValidElement, useState, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
-import { BookOpen, Check, Copy, RotateCcw } from "lucide-react";
+import { AlertCircle, BookOpen, Check, Copy, Pencil, RotateCcw } from "lucide-react";
 import type { ChatMessageItem } from "@/lib/api";
 
 interface MessageBubbleProps {
@@ -13,10 +13,18 @@ interface MessageBubbleProps {
   isStreaming?: boolean;
   onInspectPost: (id: number) => void;
   onRegenerate?: () => void;
+  onEditMessage?: (newText: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 const CITE_SPLIT_RE = /(\[Post #\d+\])/g;
 const CITE_ID_RE = /^\[Post #(\d+)\]$/;
+
+const CONTENT_TYPE_LABELS: Record<string, string> = {
+  link: "مقاله/وب",
+  photo: "تصویر",
+  video: "ویدیو",
+};
 
 function renderTextWithCitations(
   text: string,
@@ -84,9 +92,11 @@ function extractTextContent(node: ReactNode): string {
 function CodeBlock({
   className,
   children,
+  onNotify,
 }: {
   className?: string;
   children?: ReactNode;
+  onNotify?: (msg: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const langMatch = /language-([a-zA-Z0-9_-]+)/.exec(className || "");
@@ -96,11 +106,12 @@ function CodeBlock({
     const raw = extractTextContent(children).replace(/\n$/, "");
     navigator.clipboard?.writeText(raw).catch(() => {});
     setCopied(true);
+    onNotify?.("کد کپی شد ✓");
     setTimeout(() => setCopied(false), 1500);
   };
 
   return (
-    <div className="code-shell rounded-xl overflow-hidden my-4" dir="ltr">
+    <div className="code-shell rounded-xl overflow-hidden my-4 shadow-md" dir="ltr">
       <div className="code-head flex items-center justify-between px-3.5 py-2 text-xs">
         <div className="flex items-center gap-2 font-mono">
           <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
@@ -128,42 +139,152 @@ export function MessageBubble({
   isStreaming = false,
   onInspectPost,
   onRegenerate,
+  onEditMessage,
+  onNotify,
 }: MessageBubbleProps) {
   const [copiedAnswer, setCopiedAnswer] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(message.content);
+  const [streamStage, setStreamStage] = useState(0);
+
+  useEffect(() => {
+    if (!isStreaming || message.content) {
+      setStreamStage(0);
+      return;
+    }
+    const t1 = setTimeout(() => setStreamStage(1), 900);
+    const t2 = setTimeout(() => setStreamStage(2), 2400);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [isStreaming, message.content]);
 
   if (message.role === "user") {
+    const applied = message.appliedFilters;
+    const hasFilters =
+      Boolean(applied?.year) || Boolean(applied?.content_types && applied.content_types.length > 0);
+
     return (
-      <div className="space-y-2 pb-4 border-b border-subtle">
-        <div className="flex items-center gap-2 text-[11px] text-muted">
-          <span className="font-semibold text-secondary">سوال شما</span>
+      <div className="group space-y-2 pb-4">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-secondary">سوال شما</span>
+            {hasFilters && (
+              <div className="flex flex-wrap items-center gap-1">
+                {applied?.year && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-accent border border-[var(--accent-border)] text-[10px]">
+                    سال {applied.year.toLocaleString("fa-IR", { useGrouping: false })}
+                  </span>
+                )}
+                {applied?.content_types?.map((ct) => (
+                  <span
+                    key={ct}
+                    className="px-2 py-0.5 rounded-full bg-surface border border-subtle text-[10px] text-secondary"
+                  >
+                    {CONTENT_TYPE_LABELS[ct] || ct}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {onEditMessage && !editing && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditDraft(message.content);
+                setEditing(true);
+              }}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 btn-ghost px-2 py-0.5 rounded-md flex items-center gap-1 text-[11px] transition"
+              title="ویرایش سوال"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>ویرایش</span>
+            </button>
+          )}
         </div>
-        <h2
-          dir="auto"
-          className="text-lg sm:text-xl font-bold leading-snug text-main whitespace-pre-wrap break-words"
-        >
-          {message.content}
-        </h2>
+
+        {editing ? (
+          <div className="flagship-composer rounded-2xl p-3 space-y-2.5">
+            <textarea
+              autoFocus
+              rows={2}
+              dir={editDraft.trim() ? "auto" : "rtl"}
+              value={editDraft}
+              onChange={(e) => setEditDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (editDraft.trim()) {
+                    setEditing(false);
+                    onEditMessage?.(editDraft.trim());
+                  }
+                } else if (e.key === "Escape") {
+                  setEditing(false);
+                }
+              }}
+              className="w-full bg-transparent resize-none outline-none text-sm leading-7 text-main"
+            />
+            <div className="flex items-center justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="btn-secondary px-3 py-1.5 rounded-lg"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={!editDraft.trim()}
+                onClick={() => {
+                  setEditing(false);
+                  onEditMessage?.(editDraft.trim());
+                }}
+                className="btn-primary px-3.5 py-1.5 rounded-lg font-bold"
+              >
+                ذخیره و ارسال مجدد
+              </button>
+            </div>
+          </div>
+        ) : (
+          <h2
+            dir="auto"
+            className="text-lg sm:text-xl font-bold leading-snug text-main whitespace-pre-wrap break-words"
+          >
+            {message.content}
+          </h2>
+        )}
+        <div className="hairline-fade pt-2" />
       </div>
     );
   }
 
   const sources = message.sources ?? [];
   const abstained = Boolean(message.metadata?.abstained);
+  const stageLabels = [
+    "در حال تحلیل سوال و بازنویسی معنایی...",
+    "در حال جستجوی هیبریدی در آرشیو @DevTwitter...",
+    "در حال رتبه‌بندی منابع و نگارش پاسخ مستند...",
+  ];
 
   const handleCopyAnswer = () => {
     navigator.clipboard?.writeText(message.content).catch(() => {});
     setCopiedAnswer(true);
+    onNotify?.("پاسخ کپی شد ✓");
     setTimeout(() => setCopiedAnswer(false), 1500);
   };
 
   return (
     <div className="space-y-5">
       {/* Status Pill */}
-      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-subtle text-xs text-muted">
+      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-panel text-xs text-muted">
         <span
           className={`w-2 h-2 rounded-full ${isStreaming ? "stream-dot" : ""}`}
           style={{
-            backgroundColor: isStreaming
+            backgroundColor: message.isError
+              ? "var(--danger-text)"
+              : isStreaming
               ? "var(--accent)"
               : abstained
               ? "var(--status-warn)"
@@ -171,8 +292,12 @@ export function MessageBubble({
           }}
         />
         <span>
-          {isStreaming
-            ? "در حال جستجو و نگارش پاسخ مستند..."
+          {message.isError
+            ? "خطا در دریافت پاسخ"
+            : isStreaming && !message.content
+            ? stageLabels[streamStage]
+            : isStreaming
+            ? "در حال نگارش پاسخ مستند..."
             : abstained
             ? "پاسخ مستندی در آرشیو یافت نشد"
             : sources.length > 0
@@ -181,7 +306,7 @@ export function MessageBubble({
         </span>
       </div>
 
-      {/* Sources Management Grid (Above Editorial Answer) */}
+      {/* Sources Management Grid */}
       {sources.length > 0 && (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -239,12 +364,38 @@ export function MessageBubble({
         </div>
       )}
 
-      {/* Editorial Assistant Answer */}
-      <article
-        dir="auto"
-        className="prose prose-sm max-w-none text-[14.5px] leading-8 text-secondary"
-      >
-        {message.content ? (
+      {/* Error Card with Retry OR Editorial Answer OR Skeleton */}
+      {message.isError ? (
+        <div
+          className="rounded-xl p-4 border flex flex-wrap items-center justify-between gap-3"
+          style={{
+            backgroundColor: "var(--danger-bg)",
+            borderColor: "var(--danger-border)",
+          }}
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertCircle
+              className="w-4 h-4 shrink-0 mt-0.5"
+              style={{ color: "var(--danger-text)" }}
+            />
+            <span style={{ color: "var(--danger-text)" }}>{message.content}</span>
+          </div>
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              className="btn-secondary px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              تلاش مجدد
+            </button>
+          )}
+        </div>
+      ) : message.content ? (
+        <article
+          dir="auto"
+          className="prose prose-sm max-w-none text-[14.5px] leading-8 text-secondary"
+        >
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeHighlight]}
@@ -264,12 +415,12 @@ export function MessageBubble({
                 const first = childArray[0];
                 if (isValidElement<{ className?: string; children?: ReactNode }>(first)) {
                   return (
-                    <CodeBlock className={first.props.className}>
+                    <CodeBlock className={first.props.className} onNotify={onNotify}>
                       {first.props.children}
                     </CodeBlock>
                   );
                 }
-                return <CodeBlock>{children}</CodeBlock>;
+                return <CodeBlock onNotify={onNotify}>{children}</CodeBlock>;
               },
               img: ({ src, alt }) => {
                 const url = typeof src === "string" ? src : "";
@@ -299,13 +450,17 @@ export function MessageBubble({
           >
             {message.content}
           </ReactMarkdown>
-        ) : (
-          <span className="text-xs text-muted">در حال دریافت پاسخ...</span>
-        )}
-      </article>
+        </article>
+      ) : (
+        <div className="space-y-2.5 py-2">
+          <div className="skeleton-line h-3.5 w-11/12 rounded-full" />
+          <div className="skeleton-line h-3.5 w-4/5 rounded-full" />
+          <div className="skeleton-line h-3.5 w-3/5 rounded-full" />
+        </div>
+      )}
 
       {/* Bottom Action Bar */}
-      {!isStreaming && message.content && (
+      {!isStreaming && !message.isError && message.content && (
         <div className="flex items-center justify-between pt-3 border-t border-subtle text-xs text-muted">
           <div className="flex items-center gap-1">
             <button

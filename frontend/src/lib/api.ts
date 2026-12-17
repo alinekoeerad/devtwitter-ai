@@ -72,12 +72,15 @@ export interface ChatMessageItem {
   content: string;
   sources?: SourceItem[];
   metadata?: QueryMetadata;
+  isError?: boolean;
+  appliedFilters?: ChatFilters;
 }
 
 export interface StoredSessionSummary {
   sessionId: string;
   title: string;
   updatedAt: string;
+  pinned?: boolean;
   messages: ChatMessageItem[];
 }
 
@@ -126,12 +129,41 @@ export function resetSessionId(): string {
   return sid;
 }
 
+export function formatResetTimeFa(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const hrsFa = String(hrs).padStart(2, "0").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const minsFa = String(mins).padStart(2, "0").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  return `${hrsFa}:${minsFa}`;
+}
+
+function _persistSessions(list: StoredSessionSummary[]): StoredSessionSummary[] {
+  const sorted = [...list].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+  const trimmed = sorted.slice(0, 30);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+    } catch {
+      /* Ignore storage quota errors */
+    }
+  }
+  return trimmed;
+}
+
 export function loadStoredSessions(): StoredSessionSummary[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(HISTORY_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return [...parsed].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+    });
   } catch {
     return [];
   }
@@ -139,14 +171,63 @@ export function loadStoredSessions(): StoredSessionSummary[] {
 
 export function saveStoredSession(summary: StoredSessionSummary): StoredSessionSummary[] {
   if (typeof window === "undefined") return [];
-  const current = loadStoredSessions().filter((s) => s.sessionId !== summary.sessionId);
-  const next = [summary, ...current].slice(0, 15);
-  try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    /* Ignore storage quota errors */
+  const current = loadStoredSessions();
+  const existing = current.find((s) => s.sessionId === summary.sessionId);
+  const merged: StoredSessionSummary = {
+    ...summary,
+    title: existing?.title && existing.title !== summary.title ? existing.title : summary.title,
+    pinned: summary.pinned ?? existing?.pinned ?? false,
+  };
+  const rest = current.filter((s) => s.sessionId !== summary.sessionId);
+  return _persistSessions([merged, ...rest]);
+}
+
+export function togglePinStoredSession(sessionId: string): StoredSessionSummary[] {
+  const current = loadStoredSessions();
+  return _persistSessions(
+    current.map((s) => (s.sessionId === sessionId ? { ...s, pinned: !s.pinned } : s))
+  );
+}
+
+export function renameStoredSession(sessionId: string, newTitle: string): StoredSessionSummary[] {
+  const clean = newTitle.trim();
+  if (!clean) return loadStoredSessions();
+  const current = loadStoredSessions();
+  return _persistSessions(
+    current.map((s) => (s.sessionId === sessionId ? { ...s, title: clean } : s))
+  );
+}
+
+export function deleteStoredSession(sessionId: string): StoredSessionSummary[] {
+  const current = loadStoredSessions();
+  return _persistSessions(current.filter((s) => s.sessionId !== sessionId));
+}
+
+export function clearAllStoredSessions(): StoredSessionSummary[] {
+  if (typeof window !== "undefined") {
+    window.localStorage.removeItem(HISTORY_KEY);
   }
-  return next;
+  return [];
+}
+
+export function exportChatToMarkdown(title: string, messages: ChatMessageItem[]): string {
+  const lines: string[] = [`# ${title || "DevTwitter AI Conversation"}`, ""];
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      lines.push(`## سوال کاربر`, "", msg.content, "");
+    } else {
+      lines.push(`## پاسخ DevTwitter AI`, "", msg.content, "");
+      if (msg.sources && msg.sources.length > 0) {
+        lines.push("### منابع");
+        for (const s of msg.sources) {
+          lines.push(`- [Post #${s.message_id}](${s.telegram_url}) (${s.date_iso.slice(0, 10)})`);
+        }
+        lines.push("");
+      }
+    }
+    lines.push("---", "");
+  }
+  return lines.join("\n");
 }
 
 export function loadUiPrefs(): { theme: "dark" | "light"; sidebarCollapsed: boolean } {
