@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 import trafilatura
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from youtube_transcript_api import YouTubeTranscriptApi
 
@@ -43,6 +44,7 @@ class WebExtractor:
         self.settings = settings
         self.session_maker = session_maker
         self._semaphore = asyncio.Semaphore(settings.max_concurrent_extractions)
+        self._inflight_locks: dict[str, asyncio.Lock] = {}
 
     async def extract_urls(self, urls: list[str]) -> list[dict[str, Any]]:
         """Extract all URLs concurrently with semaphore & SQLite UrlCache."""
@@ -58,56 +60,76 @@ class WebExtractor:
     async def extract_single(self, url: str) -> dict[str, Any]:
         """Check UrlCache first, otherwise fetch & persist result."""
         h = url_sha256(url)
-        async with self.session_maker() as session:
-            cached = await session.get(UrlCacheModel, h)
-            if cached is not None:
-                return {
-                    "url": cached.url,
-                    "title": cached.title,
-                    "extracted_markdown": cached.extracted_markdown,
-                    "status": cached.status,
-                }
+        lock = self._inflight_locks.setdefault(h, asyncio.Lock())
+        async with lock:
+            async with self.session_maker() as session:
+                cached = await session.get(UrlCacheModel, h)
+                if cached is not None:
+                    return {
+                        "url": cached.url,
+                        "title": cached.title,
+                        "extracted_markdown": cached.extracted_markdown,
+                        "status": cached.status,
+                    }
 
-        title = ""
-        markdown = ""
-        status = "ok"
-        error_reason: str | None = None
+            title = ""
+            markdown = ""
+            status = "ok"
+            error_reason: str | None = None
 
-        try:
-            parsed = urlparse(url)
-            host = (parsed.hostname or "").lower()
-            if host in {"github.com", "www.github.com"} and _GITHUB_REPO_RE.match(parsed.path):
-                title, markdown = await self._fetch_github_repo(parsed.path)
-            elif _YOUTUBE_ID_RE.search(url):
-                video_id = _YOUTUBE_ID_RE.search(url).group(1)  # type: ignore[union-attr]
-                title, markdown = await self._fetch_youtube(url, video_id)
-            else:
-                title, markdown = await self._fetch_web_article(url)
-        except UnsafeURLError as exc:
-            status = "failed"
-            error_reason = f"SSRF blocked: {exc}"
-        except Exception as exc:  # noqa: BLE001
-            status = "failed"
-            error_reason = f"{type(exc).__name__}: {str(exc)[:240]}"
+            try:
+                parsed = urlparse(url)
+                host = (parsed.hostname or "").lower()
+                if host in {"github.com", "www.github.com"} and _GITHUB_REPO_RE.match(parsed.path):
+                    title, markdown = await self._fetch_github_repo(parsed.path)
+                elif _YOUTUBE_ID_RE.search(url):
+                    video_id = _YOUTUBE_ID_RE.search(url).group(1)  # type: ignore[union-attr]
+                    title, markdown = await self._fetch_youtube(url, video_id)
+                else:
+                    title, markdown = await self._fetch_web_article(url)
+            except UnsafeURLError as exc:
+                status = "failed"
+                error_reason = f"SSRF blocked: {exc}"
+            except Exception as exc:  # noqa: BLE001
+                status = "failed"
+                error_reason = f"{type(exc).__name__}: {str(exc)[:240]}"
 
-        async with self.session_maker() as session:
-            row = await session.get(UrlCacheModel, h)
-            if row is None:
-                row = UrlCacheModel(url_hash=h, url=url)
-                session.add(row)
-            row.title = title[:500]
-            row.extracted_markdown = markdown[:20000]
-            row.status = status
-            row.error_reason = error_reason
-            row.updated_at = datetime.now(timezone.utc)
-            await session.commit()
+            now = datetime.now(timezone.utc)
+            title_val = title[:500]
+            markdown_val = markdown[:20000]
 
-        return {
-            "url": url,
-            "title": title[:500],
-            "extracted_markdown": markdown[:20000],
-            "status": status,
-        }
+            async with self.session_maker() as session:
+                stmt = (
+                    sqlite_insert(UrlCacheModel)
+                    .values(
+                        url_hash=h,
+                        url=url,
+                        title=title_val,
+                        extracted_markdown=markdown_val,
+                        status=status,
+                        error_reason=error_reason,
+                        updated_at=now,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["url_hash"],
+                        set_={
+                            "title": title_val,
+                            "extracted_markdown": markdown_val,
+                            "status": status,
+                            "error_reason": error_reason,
+                            "updated_at": now,
+                        },
+                    )
+                )
+                await session.execute(stmt)
+                await session.commit()
+
+            return {
+                "url": url,
+                "title": title_val,
+                "extracted_markdown": markdown_val,
+                "status": status,
+            }
 
     async def _fetch_github_repo(self, path: str) -> tuple[str, str]:
         match = _GITHUB_REPO_RE.match(path)

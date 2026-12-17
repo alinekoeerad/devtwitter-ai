@@ -1,5 +1,7 @@
 """FastAPI Core RAG Engine entrypoint."""
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -17,6 +19,24 @@ from app.rag.generator import AnswerGenerator
 from app.rag.llm_client import LLMClient
 from app.rag.query_analyzer import QueryAnalyzer
 from app.rag.retriever import HybridRetriever
+
+
+logger = logging.getLogger(__name__)
+
+
+async def _warmup_encoders(
+    dense_encoder: LocalDenseEncoder, bm25_encoder: BM25Encoder
+) -> None:
+    """Warm up local fastembed models in background so FastAPI becomes healthy immediately."""
+    try:
+        logger.info("Starting background warmup for local fastembed encoders...")
+        await asyncio.to_thread(dense_encoder._get_model)
+        await asyncio.to_thread(bm25_encoder._get_model)
+        logger.info("Local fastembed encoders warmed up and ready.")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background encoder warmup failed (will retry on first query): %s", exc)
 
 
 @asynccontextmanager
@@ -42,9 +62,17 @@ async def lifespan(app: FastAPI):
     app.state.retriever = HybridRetriever(settings, qdrant, dense_encoder, bm25_encoder, llm_client)
     app.state.generator = AnswerGenerator(llm_client)
 
+    warmup_task = asyncio.create_task(_warmup_encoders(dense_encoder, bm25_encoder))
+
     try:
         yield
     finally:
+        if not warmup_task.done():
+            warmup_task.cancel()
+            try:
+                await warmup_task
+            except asyncio.CancelledError:
+                pass
         await qdrant.close()
         await engine.dispose()
 

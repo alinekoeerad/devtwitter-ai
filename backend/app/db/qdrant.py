@@ -1,5 +1,7 @@
 """Qdrant hybrid vector store (Local E5-Large Dense + Normalized Sparse BM25) with stale-point cleanup."""
 
+import os
+import threading
 from typing import Any
 
 from fastembed import SparseTextEmbedding, TextEmbedding
@@ -12,43 +14,80 @@ from app.ingestion.chunking import ChunkRecord
 class LocalDenseEncoder:
     """Zero-cost local dense encoder via fastembed (auto-uses CUDA GPU on Colab/Kaggle if present)."""
 
-    def __init__(self, model_name: str = "intfloat/multilingual-e5-large") -> None:
-        providers = None
-        try:
-            import onnxruntime as ort
+    def __init__(
+        self,
+        model_name: str = "intfloat/multilingual-e5-large",
+        cache_dir: str | None = None,
+    ) -> None:
+        self.model_name = model_name
+        self.cache_dir = cache_dir or os.environ.get("FASTEMBED_CACHE_PATH") or None
+        self._model: TextEmbedding | None = None
+        self._lock = threading.Lock()
 
-            available = ort.get_available_providers()
-            if "CUDAExecutionProvider" in available:
-                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        except Exception:  # noqa: BLE001
-            providers = None
+    def _get_model(self) -> TextEmbedding:
+        if self._model is None:
+            with self._lock:
+                if self._model is None:
+                    providers = None
+                    try:
+                        import onnxruntime as ort
 
-        self._model = TextEmbedding(model_name=model_name, providers=providers)
+                        available = ort.get_available_providers()
+                        if "CUDAExecutionProvider" in available:
+                            providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+                    except Exception:  # noqa: BLE001
+                        providers = None
+                    self._model = TextEmbedding(
+                        model_name=self.model_name,
+                        cache_dir=self.cache_dir,
+                        providers=providers,
+                    )
+        return self._model
 
     def encode_passages(self, texts: list[str]) -> list[list[float]]:
         """Embed document passages using E5 passage prefix."""
         if not texts:
             return []
-        return [vec.tolist() for vec in self._model.passage_embed(texts)]
+        model = self._get_model()
+        return [vec.tolist() for vec in model.passage_embed(texts)]
 
     def encode_queries(self, texts: list[str]) -> list[list[float]]:
         """Embed search queries using E5 query prefix."""
         if not texts:
             return []
-        return [vec.tolist() for vec in self._model.query_embed(texts)]
+        model = self._get_model()
+        return [vec.tolist() for vec in model.query_embed(texts)]
 
 
 class BM25Encoder:
     """Wrapper around fastembed Qdrant/bm25 sparse text embedding."""
 
-    def __init__(self, model_name: str = "Qdrant/bm25") -> None:
-        self._model = SparseTextEmbedding(model_name=model_name)
+    def __init__(
+        self,
+        model_name: str = "Qdrant/bm25",
+        cache_dir: str | None = None,
+    ) -> None:
+        self.model_name = model_name
+        self.cache_dir = cache_dir or os.environ.get("FASTEMBED_CACHE_PATH") or None
+        self._model: SparseTextEmbedding | None = None
+        self._lock = threading.Lock()
+
+    def _get_model(self) -> SparseTextEmbedding:
+        if self._model is None:
+            with self._lock:
+                if self._model is None:
+                    self._model = SparseTextEmbedding(
+                        model_name=self.model_name,
+                        cache_dir=self.cache_dir,
+                    )
+        return self._model
 
     def encode_batch(self, texts: list[str]) -> list[models.SparseVector]:
         """Encode normalized texts into Qdrant SparseVector objects."""
         if not texts:
             return []
-        embeddings = list(self._model.embed(texts))
+        model = self._get_model()
+        embeddings = list(model.embed(texts))
         return [
             models.SparseVector(
                 indices=emb.indices.tolist(),

@@ -21,9 +21,12 @@ services:
     environment:
       QDRANT_MODE: server
       QDRANT_URL: http://qdrant:6333
-      SQLITE_PATH: /app/data/devtwitter.db
+      SQLITE_DB_PATH: /app/data/devtwitter.db
+      FASTEMBED_CACHE_PATH: /app/fastembed_cache
+      HF_HOME: /app/fastembed_cache
     volumes:
       - ./backend/data:/app/data
+      - ./data/fastembed_cache:/app/fastembed_cache
     depends_on:
       - qdrant
     healthcheck:
@@ -57,7 +60,7 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     container_name: devtwitter-frontend
     ports:
-      - "3000:3000"
+      - "3010:3000"
     depends_on:
       backend:
         condition: service_healthy

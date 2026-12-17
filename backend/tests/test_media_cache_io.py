@@ -125,3 +125,36 @@ async def test_export_and_idempotent_import_marks_post_dirty(tmp_path: Path) -> 
         assert "ECONNREFUSED" in post_row.media_extractions[0]["ocr_or_transcript"]
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_web_extractor_concurrent_duplicate_urls_no_integrity_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent extraction of identical URLs must coalesce and never raise IntegrityError."""
+    import asyncio
+    from app.ingestion.web_extractor import WebExtractor
+
+    db_path = tmp_path / "web_race.db"
+    engine, session_maker = create_engine_and_session(str(db_path))
+    await init_db(engine)
+
+    extractor = WebExtractor(Settings(max_concurrent_extractions=8), session_maker)
+    calls = 0
+
+    async def fake_fetch(url: str) -> tuple[str, str]:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.02)
+        return ("Vue School", "Free weekend article")
+
+    monkeypatch.setattr(extractor, "_fetch_web_article", fake_fetch)
+
+    target_url = "https://vueschool.io/free-weekend"
+    results = await extractor.extract_urls([target_url, target_url, target_url])
+
+    assert len(results) == 3
+    assert all(r["status"] == "ok" for r in results)
+    assert calls == 1
+
+    await engine.dispose()

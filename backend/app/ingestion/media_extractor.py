@@ -15,6 +15,7 @@ import httpx
 import pymupdf
 from google import genai
 from google.genai import types
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -73,6 +74,7 @@ class MediaExtractor:
         self.genai_client = genai_client
         self.cost_tracker = cost_tracker
         self.max_media_bytes = settings.max_media_size_mb * 1024 * 1024
+        self._inflight_locks: dict[str, asyncio.Lock] = {}
 
     async def extract_message_media(
         self,
@@ -154,71 +156,88 @@ class MediaExtractor:
         filename: str,
     ) -> dict[str, Any]:
         key = media_sha256(relative_path, media_type)
-        async with self.session_maker() as session:
-            cached = await session.get(MediaCacheModel, key)
-            if cached is not None:
-                return {
-                    "type": cached.media_type,
-                    "filename": filename,
-                    "ocr_or_transcript": cached.ocr_or_transcript,
-                    "summary": cached.summary,
-                    "status": cached.status,
-                }
+        lock = self._inflight_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            async with self.session_maker() as session:
+                cached = await session.get(MediaCacheModel, key)
+                if cached is not None:
+                    return {
+                        "type": cached.media_type,
+                        "filename": filename,
+                        "ocr_or_transcript": cached.ocr_or_transcript,
+                        "summary": cached.summary,
+                        "status": cached.status,
+                    }
 
-        full_url = urljoin(media_domain, relative_path.lstrip("/"))
-        ocr_or_transcript = ""
-        summary = ""
-        status = "ok"
-        error_reason: str | None = None
+            full_url = urljoin(media_domain, relative_path.lstrip("/"))
+            ocr_or_transcript = ""
+            summary = ""
+            status = "ok"
+            error_reason: str | None = None
 
-        try:
-            async with httpx.AsyncClient() as client:
-                resp = await retry_async(
-                    lambda: safe_async_get(
-                        client,
-                        full_url,
-                        timeout=30.0,
-                        max_bytes=self.max_media_bytes,
+            try:
+                async with httpx.AsyncClient() as client:
+                    resp = await retry_async(
+                        lambda: safe_async_get(
+                            client,
+                            full_url,
+                            timeout=30.0,
+                            max_bytes=self.max_media_bytes,
+                        )
+                    )
+                    resp.raise_for_status()
+                    data = resp.content
+
+                if media_type in {"photo", "image"}:
+                    ocr_or_transcript, summary = await self._process_image(data, mime_type)
+                elif media_type == "audio":
+                    ocr_or_transcript, summary = await self._process_audio(data, mime_type, filename)
+                elif media_type == "video":
+                    ocr_or_transcript, summary = await self._process_video(data, mime_type, filename)
+                else:
+                    ocr_or_transcript, summary = await self._process_document(data, mime_type, filename)
+            except Exception as exc:  # noqa: BLE001
+                status = "failed"
+                error_reason = f"{type(exc).__name__}: {str(exc)[:240]}"
+
+            now = datetime.now(timezone.utc)
+            ocr_val = ocr_or_transcript[:20000]
+            summary_val = summary[:8000]
+
+            async with self.session_maker() as session:
+                stmt = (
+                    sqlite_insert(MediaCacheModel)
+                    .values(
+                        media_hash=key,
+                        media_path=relative_path,
+                        media_type=media_type,
+                        ocr_or_transcript=ocr_val,
+                        summary=summary_val,
+                        status=status,
+                        error_reason=error_reason,
+                        updated_at=now,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["media_hash"],
+                        set_={
+                            "ocr_or_transcript": ocr_val,
+                            "summary": summary_val,
+                            "status": status,
+                            "error_reason": error_reason,
+                            "updated_at": now,
+                        },
                     )
                 )
-                resp.raise_for_status()
-                data = resp.content
+                await session.execute(stmt)
+                await session.commit()
 
-            if media_type in {"photo", "image"}:
-                ocr_or_transcript, summary = await self._process_image(data, mime_type)
-            elif media_type == "audio":
-                ocr_or_transcript, summary = await self._process_audio(data, mime_type, filename)
-            elif media_type == "video":
-                ocr_or_transcript, summary = await self._process_video(data, mime_type, filename)
-            else:
-                ocr_or_transcript, summary = await self._process_document(data, mime_type, filename)
-        except Exception as exc:  # noqa: BLE001
-            status = "failed"
-            error_reason = f"{type(exc).__name__}: {str(exc)[:240]}"
-
-        async with self.session_maker() as session:
-            row = await session.get(MediaCacheModel, key)
-            if row is None:
-                row = MediaCacheModel(
-                    media_hash=key,
-                    media_path=relative_path,
-                    media_type=media_type,
-                )
-                session.add(row)
-            row.ocr_or_transcript = ocr_or_transcript[:20000]
-            row.summary = summary[:8000]
-            row.status = status
-            row.error_reason = error_reason
-            row.updated_at = datetime.now(timezone.utc)
-            await session.commit()
-
-        return {
-            "type": media_type,
-            "filename": filename,
-            "ocr_or_transcript": ocr_or_transcript[:20000],
-            "summary": summary[:8000],
-            "status": status,
-        }
+            return {
+                "type": media_type,
+                "filename": filename,
+                "ocr_or_transcript": ocr_val,
+                "summary": summary_val,
+                "status": status,
+            }
 
     async def _process_image(self, data: bytes, mime_type: str) -> tuple[str, str]:
         if len(data) < _MIN_IMAGE_BYTES:
