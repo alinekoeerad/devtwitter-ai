@@ -24,8 +24,21 @@ def format_persian_int(n: int) -> str:
     return f"{n:,}".replace(",", "٬").translate(_PERSIAN_DIGITS)
 
 
-def _convert_tables_to_lists(text: str) -> str:
-    """Convert Markdown tables into clean mobile-friendly bullet lines."""
+_BQ_OPEN = "\x00BQO\x00"
+_BQ_CLOSE = "\x00BQC\x00"
+_B_OPEN = "\x00BO\x00"
+_B_CLOSE = "\x00BC\x00"
+
+
+def _strip_outer_bold(text: str) -> str:
+    s = text.strip()
+    if s.startswith("**") and s.endswith("**") and len(s) >= 4:
+        return s[2:-2].strip()
+    return s
+
+
+def _convert_tables_to_cards(text: str) -> str:
+    """Convert Markdown tables into clean mobile-friendly Telegram blockquote cards."""
     lines = text.splitlines()
     out: list[str] = []
     i = 0
@@ -36,24 +49,22 @@ def _convert_tables_to_lists(text: str) -> str:
             and i + 1 < len(lines)
             and _TABLE_SEP_RE.match(lines[i + 1])
         ):
-            headers = [c.strip() for c in line.strip().strip("|").split("|")]
+            headers = [_strip_outer_bold(c) for c in line.strip().strip("|").split("|")]
             i += 2
             while i < len(lines) and "|" in lines[i] and lines[i].strip():
                 cols = [c.strip() for c in lines[i].strip().strip("|").split("|")]
                 if cols:
-                    first = cols[0]
-                    rest_parts: list[str] = []
+                    first = _strip_outer_bold(cols[0])
+                    card_lines = [f"{_BQ_OPEN}{_B_OPEN}🔹 {first}{_B_CLOSE}"]
                     for idx, val in enumerate(cols[1:], start=1):
                         if not val:
                             continue
                         if idx < len(headers) and headers[idx]:
-                            rest_parts.append(f"{headers[idx]}: {val}")
+                            card_lines.append(f"• {_B_OPEN}{headers[idx]}:{_B_CLOSE} {val}")
                         else:
-                            rest_parts.append(val)
-                    if rest_parts:
-                        out.append(f"• {first} — " + " · ".join(rest_parts))
-                    else:
-                        out.append(f"• {first}")
+                            card_lines.append(f"• {val}")
+                    card_lines[-1] = card_lines[-1] + _BQ_CLOSE
+                    out.extend(card_lines)
                 i += 1
             continue
         out.append(line)
@@ -91,7 +102,7 @@ def markdown_to_telegram_html(
 
     working = _FENCED_CODE_RE.sub(_stash_fenced, text)
     working = _INLINE_CODE_RE.sub(_stash_inline, working)
-    working = _convert_tables_to_lists(working)
+    working = _convert_tables_to_cards(working)
 
     # Escape HTML special chars before introducing Telegram HTML tags
     working = html.escape(working, quote=False)
@@ -118,11 +129,18 @@ def markdown_to_telegram_html(
 
     working = _POST_CITE_RE.sub(_link_post, working)
 
-    # Restore stashed code blocks
+    # Restore stashed code blocks & blockquote card tags
     for idx, snippet in enumerate(inline_codes):
         working = working.replace(f"\x00CODE{idx}\x00", snippet)
     for idx, block in enumerate(fenced_blocks):
         working = working.replace(f"\x00FENCE{idx}\x00", block)
+
+    working = (
+        working.replace(_BQ_OPEN, "<blockquote>")
+        .replace(_BQ_CLOSE, "</blockquote>")
+        .replace(_B_OPEN, "<b>")
+        .replace(_B_CLOSE, "</b>")
+    )
 
     return working.strip()
 

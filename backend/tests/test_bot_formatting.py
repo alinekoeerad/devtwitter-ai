@@ -15,9 +15,9 @@ def test_markdown_to_telegram_html_elements_and_citations():
         "* **ابزار Portainer** برای <script>alert(1)</script> عالیه [Post #9590].\n"
         "کد اینلاین `docker ps` و بلوک:\n"
         "```shell\ndocker run -d -p 9000:9000 portainer\n```\n"
-        "| نام | نوع |\n"
-        "| :--- | :--- |\n"
-        "| HTTPie | وب |\n"
+        "| نام | نوع | منبع |\n"
+        "| :--- | :--- | :--- |\n"
+        "| **HTTPie** | وب | [Post #9590] |\n"
     )
     out = markdown_to_telegram_html(md, source_urls={9590: "https://t.me/DevTwitter/9590"})
     assert "<b>عنوان تست</b>" in out
@@ -26,7 +26,11 @@ def test_markdown_to_telegram_html_elements_and_citations():
     assert '<a href="https://t.me/DevTwitter/9590">[Post #9590]</a>' in out
     assert "<code>docker ps</code>" in out
     assert '<pre><code class="language-shell">docker run -d -p 9000:9000 portainer</code></pre>' in out
-    assert "• HTTPie — نوع: وب" in out
+    assert (
+        '<blockquote><b>🔹 HTTPie</b>\n'
+        '• <b>نوع:</b> وب\n'
+        '• <b>منبع:</b> <a href="https://t.me/DevTwitter/9590">[Post #9590]</a></blockquote>'
+    ) in out
 
 
 def test_render_stats_card_and_keyboards():
