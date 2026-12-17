@@ -7,6 +7,7 @@ import logging
 import sys
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from app.bot.handlers import router
 from app.config import get_settings
@@ -38,6 +39,20 @@ async def main() -> None:
     bot = Bot(token=token)
     dp = Dispatcher()
     dp.include_router(router)
+
+    try:
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="شروع و معرفی ربات"),
+                BotCommand(command="new", description="شروع گفتگوی جدید (پاک‌سازی حافظه)"),
+                BotCommand(command="year", description="فیلتر جستجو بر اساس سال"),
+                BotCommand(command="stats", description="آمار آرشیو ایندکس‌شده"),
+                BotCommand(command="help", description="راهنمای دستورات"),
+                BotCommand(command="about", description="درباره منبع و @DevTwitter"),
+            ]
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not register Telegram bot menu commands: %s", exc)
 
     logger.info(
         "Starting DevTwitter AI Telegram Bot (backend=%s)", settings.backend_api_url
