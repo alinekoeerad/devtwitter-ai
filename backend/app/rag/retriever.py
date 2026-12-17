@@ -63,9 +63,12 @@ class HybridRetriever:
         if analysis.english_query and analysis.english_query.lower() != analysis.persian_query.lower():
             queries_dense.append(analysis.english_query)
 
-        dense_vecs = await asyncio.to_thread(self.dense_encoder.encode_queries, queries_dense)
         bm25_input = normalize_persian_bm25(analysis.persian_query)
-        sparse_vec = (await asyncio.to_thread(self.bm25.encode_batch, [bm25_input]))[0]
+        dense_vecs, sparse_vecs = await asyncio.gather(
+            asyncio.to_thread(self.dense_encoder.encode_queries, queries_dense),
+            asyncio.to_thread(self.bm25.encode_batch, [bm25_input]),
+        )
+        sparse_vec = sparse_vecs[0]
 
         query_filter = self._build_filter(analysis.year, analysis.content_types)
 

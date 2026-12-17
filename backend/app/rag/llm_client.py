@@ -79,10 +79,15 @@ class LLMClient:
         """Resolve active client & model, honoring per-request BYOK overrides."""
         override_key, override_model = _request_llm_override.get()
         if override_key:
-            model = override_model or self.settings.primary_llm_model
+            model = (
+                self.settings.fast_llm_model
+                if fast
+                else (override_model or self.settings.primary_llm_model)
+            )
             return genai.Client(api_key=override_key), None, model, True
         if override_model and self._genai is not None:
-            return self._genai, None, override_model, False
+            model = self.settings.fast_llm_model if fast else override_model
+            return self._genai, None, model, False
         return self._genai, self._openai, self._model_name(fast=fast), False
 
     async def generate_text(
@@ -152,15 +157,19 @@ class LLMClient:
             )
             raw = (resp.choices[0].message.content or "{}").strip()
         elif genai_client is not None:
+            config_kwargs: dict[str, Any] = {
+                "system_instruction": system_prompt,
+                "temperature": 0.0,
+                "response_mime_type": "application/json",
+            }
+            thinking_cfg_cls = getattr(types, "ThinkingConfig", None)
+            if thinking_cfg_cls is not None and "2.5" in model.lower():
+                config_kwargs["thinking_config"] = thinking_cfg_cls(thinking_budget=0)
             resp = await retry_async(
                 lambda: genai_client.aio.models.generate_content(
                     model=model,
                     contents=user_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_prompt,
-                        temperature=0.0,
-                        response_mime_type="application/json",
-                    ),
+                    config=types.GenerateContentConfig(**config_kwargs),
                 )
             )
             raw = (resp.text or "{}").strip()
