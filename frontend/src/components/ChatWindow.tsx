@@ -741,26 +741,76 @@ export function ChatWindow() {
                   </div>
                 )}
 
-                {messages.map((msg, idx) => (
-                  <MessageBubble
-                    key={msg.id}
-                    message={msg}
-                    activePostId={activePostId}
-                    isStreaming={isStreaming && idx === messages.length - 1 && msg.role === "assistant"}
-                    onInspectPost={(pid) => handleInspectPost(pid, msg.sources)}
-                    onRegenerate={
-                      msg.role === "assistant" && !isStreaming
-                        ? () => handleRegenerateInPlace(idx)
-                        : undefined
+                {(() => {
+                  const turns: Array<{
+                    user?: ChatMessageItem;
+                    userIdx?: number;
+                    assistant?: ChatMessageItem;
+                    assistantIdx?: number;
+                  }> = [];
+                  for (let i = 0; i < messages.length; i++) {
+                    const m = messages[i];
+                    if (m.role === "user") {
+                      const next = messages[i + 1];
+                      if (next && next.role === "assistant") {
+                        turns.push({ user: m, userIdx: i, assistant: next, assistantIdx: i + 1 });
+                        i++;
+                      } else {
+                        turns.push({ user: m, userIdx: i });
+                      }
+                    } else {
+                      turns.push({ assistant: m, assistantIdx: i });
                     }
-                    onEditMessage={
-                      msg.role === "user" && !isStreaming
-                        ? (newText) => handleEditUserMessage(idx, newText)
-                        : undefined
-                    }
-                    onNotify={showToast}
-                  />
-                ))}
+                  }
+
+                  return (
+                    <div className="space-y-6">
+                      {turns.map((turn, tIdx) => (
+                        <div
+                          key={turn.user?.id || turn.assistant?.id || tIdx}
+                          className="glass-panel rounded-2xl overflow-hidden"
+                        >
+                          {turn.user && typeof turn.userIdx === "number" && (
+                            <div className="px-5 sm:px-6 py-4 bg-[var(--bg-elevated)]/60 border-b border-subtle border-r-[3px] border-r-[var(--accent)]">
+                              <MessageBubble
+                                message={turn.user}
+                                activePostId={activePostId}
+                                onInspectPost={(pid) => handleInspectPost(pid)}
+                                onEditMessage={
+                                  !isStreaming
+                                    ? (newText) => handleEditUserMessage(turn.userIdx!, newText)
+                                    : undefined
+                                }
+                                onNotify={showToast}
+                              />
+                            </div>
+                          )}
+
+                          {turn.assistant && typeof turn.assistantIdx === "number" && (
+                            <div className="px-5 sm:px-6 py-5">
+                              <MessageBubble
+                                message={turn.assistant}
+                                activePostId={activePostId}
+                                isStreaming={
+                                  isStreaming && turn.assistantIdx === messages.length - 1
+                                }
+                                onInspectPost={(pid) =>
+                                  handleInspectPost(pid, turn.assistant?.sources)
+                                }
+                                onRegenerate={
+                                  !isStreaming
+                                    ? () => handleRegenerateInPlace(turn.assistantIdx!)
+                                    : undefined
+                                }
+                                onNotify={showToast}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <div ref={bottomRef} />
               </div>
             </div>

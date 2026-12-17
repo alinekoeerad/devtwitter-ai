@@ -166,7 +166,7 @@ export function MessageBubble({
       Boolean(applied?.year) || Boolean(applied?.content_types && applied.content_types.length > 0);
 
     return (
-      <div className="group space-y-2 pb-4">
+      <div className="group space-y-2">
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-secondary">سوال شما</span>
@@ -255,7 +255,6 @@ export function MessageBubble({
             {message.content}
           </h2>
         )}
-        <div className="hairline-fade pt-2" />
       </div>
     );
   }
