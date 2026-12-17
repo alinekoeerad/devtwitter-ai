@@ -139,8 +139,9 @@ async def _build_sources_payload(
     for pid in ordered_ids:
         post_row = post_map.get(pid)
         chunk = by_id.get(pid)
+        raw_score = (chunk.rerank_score or chunk.final_score) if chunk is not None else None
         relevance_pct = (
-            min(99, max(50, int(round(chunk.score * 100)))) if chunk is not None else None
+            min(99, max(50, int(round(raw_score * 100)))) if raw_score is not None else None
         )
         matched_excerpt = chunk.text[:320] if chunk is not None else None
         if post_row is not None:
@@ -347,63 +348,75 @@ async def chat_stream(
 
     async def _sse_events():
         ttft_ms: float | None = None
-        if abstained:
-            ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
-            yield f"event: token\ndata: {json.dumps({'text': ABSTENTION_MESSAGE}, ensure_ascii=False)}\n\n"
-            await _persist_turn(state.session_maker, session_id, body.query, ABSTENTION_MESSAGE, [])
+        try:
+            if abstained:
+                ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
+                yield f"event: token\ndata: {json.dumps({'text': ABSTENTION_MESSAGE}, ensure_ascii=False)}\n\n"
+                await _persist_turn(state.session_maker, session_id, body.query, ABSTENTION_MESSAGE, [])
+                meta = {
+                    "session_id": session_id,
+                    "sources": [],
+                    "quota": quota_info,
+                    "query_metadata": {
+                        "intent": analysis.intent,
+                        "abstained": True,
+                        "top_rerank_score": top_score,
+                        "reranker_used": reranker_used,
+                        "query_analysis_ms": qa_ms,
+                        "retrieval_ms": ret_ms,
+                        "ttft_ms": ttft_ms,
+                    },
+                }
+                yield f"event: sources\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n"
+                return
+
+            allowed_ids = {c.message_id for c in chunks}
+            if analysis.intent == "history_only":
+                allowed_ids |= prior_cited
+
+            with use_request_llm_override(x_gemini_api_key, validated_model):
+                token_iter, cfilter = await state.generator.stream_verified(
+                    query=analysis.standalone_query,
+                    chunks=chunks,
+                    history=history,
+                    intent=analysis.intent,
+                    allowed_post_ids=allowed_ids,
+                )
+
+                async for tok in token_iter:
+                    if ttft_ms is None:
+                        ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    yield f"event: token\ndata: {json.dumps({'text': tok}, ensure_ascii=False)}\n\n"
+
+            sanitized = cfilter.sanitized_text
+            await _persist_turn(state.session_maker, session_id, body.query, sanitized, cfilter.cited_ids)
+            sources = await _build_sources_payload(state.session_maker, chunks, cfilter.cited_ids)
             meta = {
                 "session_id": session_id,
-                "sources": [],
+                "sources": sources,
                 "quota": quota_info,
                 "query_metadata": {
                     "intent": analysis.intent,
-                    "abstained": True,
+                    "standalone_query": analysis.standalone_query,
+                    "abstained": False,
                     "top_rerank_score": top_score,
                     "reranker_used": reranker_used,
                     "query_analysis_ms": qa_ms,
                     "retrieval_ms": ret_ms,
-                    "ttft_ms": ttft_ms,
+                    "ttft_ms": ttft_ms or round((time.perf_counter() - t0) * 1000, 1),
                 },
             }
             yield f"event: sources\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n"
-            return
-
-        allowed_ids = {c.message_id for c in chunks}
-        if analysis.intent == "history_only":
-            allowed_ids |= prior_cited
-
-        with use_request_llm_override(x_gemini_api_key, validated_model):
-            token_iter, cfilter = await state.generator.stream_verified(
-                query=analysis.standalone_query,
-                chunks=chunks,
-                history=history,
-                intent=analysis.intent,
-                allowed_post_ids=allowed_ids,
-            )
-
-            async for tok in token_iter:
-                if ttft_ms is None:
-                    ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
-                yield f"event: token\ndata: {json.dumps({'text': tok}, ensure_ascii=False)}\n\n"
-
-        sanitized = cfilter.sanitized_text
-        await _persist_turn(state.session_maker, session_id, body.query, sanitized, cfilter.cited_ids)
-        sources = await _build_sources_payload(state.session_maker, chunks, cfilter.cited_ids)
-        meta = {
-            "session_id": session_id,
-            "sources": sources,
-            "quota": quota_info,
-            "query_metadata": {
-                "intent": analysis.intent,
-                "standalone_query": analysis.standalone_query,
-                "abstained": False,
-                "top_rerank_score": top_score,
-                "reranker_used": reranker_used,
-                "query_analysis_ms": qa_ms,
-                "retrieval_ms": ret_ms,
-                "ttft_ms": ttft_ms or round((time.perf_counter() - t0) * 1000, 1),
-            },
-        }
-        yield f"event: sources\ndata: {json.dumps(meta, ensure_ascii=False)}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            err_text = str(exc)
+            if "503" in err_text or "UNAVAILABLE" in err_text:
+                user_msg = "مدل Gemini موقتاً شلوغ است (503). لطفاً چند ثانیه بعد دوباره تلاش کنید."
+            elif "429" in err_text or "RESOURCE_EXHAUSTED" in err_text:
+                user_msg = "سهمیه API مدل موقتاً پر شده است (429). کمی بعد تلاش کنید یا کلید شخصی خود را تنظیم نمایید."
+            elif "401" in err_text or "403" in err_text or "API_KEY" in err_text:
+                user_msg = "کلید API نامعتبر است یا دسترسی لازم را ندارد."
+            else:
+                user_msg = f"خطا در تولید پاسخ: {type(exc).__name__}"
+            yield f"event: error\ndata: {json.dumps({'message': user_msg}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(_sse_events(), media_type="text/event-stream")

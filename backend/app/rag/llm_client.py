@@ -188,14 +188,16 @@ class LLMClient:
             self.cost_tracker.record(0.0008)
 
         if openai_client is not None:
-            stream = await openai_client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                stream=True,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
+            stream = await retry_async(
+                lambda: openai_client.chat.completions.create(
+                    model=model,
+                    temperature=temperature,
+                    stream=True,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                )
             )
             async for chunk in stream:
                 delta = chunk.choices[0].delta.content if chunk.choices else None
@@ -206,13 +208,16 @@ class LLMClient:
         if genai_client is None:
             raise RuntimeError("No LLM API key configured (GEMINI_API_KEY or OPENAI_COMPAT_API_KEY).")
 
-        async for chunk in await genai_client.aio.models.generate_content_stream(
-            model=model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=temperature,
-            ),
-        ):
+        stream = await retry_async(
+            lambda: genai_client.aio.models.generate_content_stream(
+                model=model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=temperature,
+                ),
+            )
+        )
+        async for chunk in stream:
             if chunk.text:
                 yield chunk.text

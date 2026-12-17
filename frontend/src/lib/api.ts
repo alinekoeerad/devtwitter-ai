@@ -373,6 +373,8 @@ export async function streamChat(
               payload.session_id ?? sessionId,
               payload.quota
             );
+          } else if (currentEvent === "error") {
+            callbacks.onError(new Error(payload.message || "خطای سرور"));
           }
         }
       }

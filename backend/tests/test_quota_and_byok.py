@@ -133,3 +133,31 @@ def test_models_endpoint_filters_and_rejects_bad_user_key(monkeypatch: pytest.Mo
 
         res_bad = client.get("/api/v1/models", headers={"X-Gemini-Api-Key": "bad-user-key"})
         assert res_bad.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_build_sources_payload_uses_rerank_score(tmp_path: Path) -> None:
+    """_build_sources_payload must read rerank_score/final_score from RetrievedChunk without AttributeError."""
+    from app.api.routes_chat import _build_sources_payload
+    from app.rag.retriever import RetrievedChunk
+
+    db_path = tmp_path / "sources.db"
+    engine, session_maker = create_engine_and_session(str(db_path))
+    await init_db(engine)
+
+    chunk = RetrievedChunk(
+        message_id=8250,
+        year=2025,
+        date_iso="2025-01-01T12:00:00",
+        telegram_url="https://t.me/DevTwitter/8250",
+        rerank_score=0.92,
+        final_score=0.95,
+        text="Dozzle is a lightweight log viewer for Docker containers.",
+    )
+    sources = await _build_sources_payload(session_maker, [chunk], [8250])
+    assert len(sources) == 1
+    assert sources[0]["message_id"] == 8250
+    assert sources[0]["relevance_pct"] == 92
+    assert "Dozzle" in sources[0]["matched_excerpt"]
+
+    await engine.dispose()
