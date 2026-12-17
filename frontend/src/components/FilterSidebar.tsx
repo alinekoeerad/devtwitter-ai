@@ -160,7 +160,7 @@ export function FilterSidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-xl glass-panel hover:border-[var(--accent-border)] transition text-xs font-medium text-main"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-surface border border-subtle hover:border-[var(--border-strong)] shadow-sm transition text-xs font-medium text-main"
         >
           <span className="flex items-center gap-2">
             <Plus className="w-3.5 h-3.5 text-accent" />

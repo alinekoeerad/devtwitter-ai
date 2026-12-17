@@ -275,7 +275,7 @@ export function MessageBubble({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* Status Pill */}
       <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-panel text-xs text-muted">
         <span
@@ -485,7 +485,9 @@ export function MessageBubble({
 
           {typeof message.metadata?.ttft_ms === "number" && (
             <span className="text-[10.5px] font-mono text-muted" dir="ltr">
-              TTFT {Math.round(message.metadata.ttft_ms)}ms
+              {message.metadata.ttft_ms >= 1000
+                ? `TTFT ${(message.metadata.ttft_ms / 1000).toFixed(1)}s`
+                : `TTFT ${Math.round(message.metadata.ttft_ms)}ms`}
             </span>
           )}
         </div>

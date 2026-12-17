@@ -551,9 +551,7 @@ export function ChatWindow() {
             <button
               type="button"
               onClick={() => setApiModalOpen(true)}
-              className={`${
-                sidebarCollapsed ? "flex" : "flex lg:hidden"
-              } px-2.5 py-1 rounded-lg glass-panel hover:border-[var(--accent-border)] items-center gap-1.5 text-xs transition`}
+              className="flex px-2.5 py-1.5 rounded-lg glass-panel hover:border-[var(--accent-border)] items-center gap-1.5 text-xs transition"
               title="مدیریت سهمیه و کلید شخصی Gemini"
             >
               <KeyRound className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -711,7 +709,7 @@ export function ChatWindow() {
               onScroll={handleChatScroll}
               className="flex-1 overflow-y-auto px-4 sm:px-8 py-6"
             >
-              <div className="max-w-3xl mx-auto space-y-8">
+              <div className="max-w-3xl mx-auto space-y-6 pb-12">
                 {isFreeExhausted && (
                   <div
                     className="rounded-xl p-3.5 border flex flex-wrap items-center justify-between gap-3"
@@ -765,13 +763,16 @@ export function ChatWindow() {
 
                   return (
                     <div className="space-y-6">
-                      {turns.map((turn, tIdx) => (
-                        <div
-                          key={turn.user?.id || turn.assistant?.id || tIdx}
-                          className="glass-panel rounded-2xl overflow-hidden"
-                        >
-                          {turn.user && typeof turn.userIdx === "number" && (
-                            <div className="px-5 sm:px-6 py-4 bg-[var(--bg-elevated)]/60 border-b border-subtle border-r-[3px] border-r-[var(--accent)]">
+                      {turns.map((turn, tIdx) => {
+                        const isLastTurn = tIdx === turns.length - 1;
+                        return (
+                          <div
+                            key={turn.user?.id || turn.assistant?.id || tIdx}
+                            className={`space-y-3.5 ${
+                              isLastTurn ? "" : "pb-6 border-b border-subtle"
+                            }`}
+                          >
+                            {turn.user && typeof turn.userIdx === "number" && (
                               <MessageBubble
                                 message={turn.user}
                                 activePostId={activePostId}
@@ -783,11 +784,9 @@ export function ChatWindow() {
                                 }
                                 onNotify={showToast}
                               />
-                            </div>
-                          )}
+                            )}
 
-                          {turn.assistant && typeof turn.assistantIdx === "number" && (
-                            <div className="px-5 sm:px-6 py-5">
+                            {turn.assistant && typeof turn.assistantIdx === "number" && (
                               <MessageBubble
                                 message={turn.assistant}
                                 activePostId={activePostId}
@@ -804,10 +803,10 @@ export function ChatWindow() {
                                 }
                                 onNotify={showToast}
                               />
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })()}
@@ -819,7 +818,7 @@ export function ChatWindow() {
               <button
                 type="button"
                 onClick={scrollToBottom}
-                className="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 glass-panel w-9 h-9 rounded-full flex items-center justify-center hover:border-[var(--accent-border)] transition"
+                className="absolute bottom-32 left-6 sm:left-10 z-20 bg-surface border border-subtle shadow-md w-9 h-9 rounded-full flex items-center justify-center hover:border-[var(--accent-border)] transition"
                 title="بازگشت به پایین"
               >
                 <ArrowDown className="w-4 h-4 text-accent" />
