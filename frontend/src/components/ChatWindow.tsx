@@ -662,9 +662,11 @@ export function ChatWindow() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-subtle">
                   <FilterBar
-                    availableYears={availableYears}
+                    yearOptions={stats?.years ?? []}
+                    contentTypeCounts={stats?.content_types}
                     filters={filters}
                     onChangeFilters={setFilters}
+                    placement="down"
                   />
 
                   <button
@@ -864,10 +866,11 @@ export function ChatWindow() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-subtle px-1">
                   <FilterBar
-                    availableYears={availableYears}
+                    yearOptions={stats?.years ?? []}
+                    contentTypeCounts={stats?.content_types}
                     filters={filters}
                     onChangeFilters={setFilters}
-                    compact
+                    placement="up"
                   />
                   <span className="text-muted hidden sm:inline font-mono text-[10px]" dir="ltr">
                     Enter ↵
