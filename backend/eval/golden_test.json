@@ -1,0 +1,8 @@
+[
+  {"id": "test_01", "query": "می‌خواهم داکر نصب کنم", "expected_post_ids": [8292], "should_abstain": false, "tag": "zwnj"},
+  {"id": "test_02", "query": "میخواهم داکر نصب کنم", "expected_post_ids": [8292], "should_abstain": false, "tag": "no_zwnj"},
+  {"id": "test_03", "query": "Docker installation tutorial", "expected_post_ids": [8292], "should_abstain": false, "tag": "bilingual_en"},
+  {"id": "test_04", "query": "تنظیم محیط توسعه و برنامه‌نویسی", "expected_post_ids": [8275], "should_abstain": false, "tag": "persian"},
+  {"id": "test_05", "query": "قیمت امروز سکه طلا در بازار تهران چقدر است؟", "expected_post_ids": [], "should_abstain": true, "tag": "abstention"},
+  {"id": "test_06", "query": "نتایج بازی دیشب رئال مادرید چه شد؟", "expected_post_ids": [], "should_abstain": true, "tag": "abstention"}
+]

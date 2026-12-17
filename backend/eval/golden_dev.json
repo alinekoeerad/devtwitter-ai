@@ -1,0 +1,7 @@
+[
+  {"id": "dev_01", "query": "آموزش نصب داکر در دو توییتر", "expected_post_ids": [8292], "should_abstain": false},
+  {"id": "dev_02", "query": "آماده کردن محیط برنامه نویسی", "expected_post_ids": [8275], "should_abstain": false},
+  {"id": "dev_03", "query": "Vite 6 چه ویژگی‌هایی دارد؟", "expected_post_ids": [], "should_abstain": false},
+  {"id": "dev_04", "query": "پروژه درس دیتابیس گیت‌هاب", "expected_post_ids": [8270], "should_abstain": false},
+  {"id": "dev_05", "query": "دستور پخت قورمه سبزی با گوشت گوسفندی چیست؟", "expected_post_ids": [], "should_abstain": true}
+]
