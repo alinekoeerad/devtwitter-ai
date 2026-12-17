@@ -210,9 +210,10 @@ input::placeholder {
   line-height: 1.9;
   letter-spacing: 0.25em;
   color: var(--binary-color);
+  -webkit-user-select: none;
   user-select: none;
-  mask-image: radial-gradient(ellipse 68% 58% at 50% 42%, black 15%, transparent 78%);
   -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 42%, black 15%, transparent 78%);
+  mask-image: radial-gradient(ellipse 68% 58% at 50% 42%, black 15%, transparent 78%);
 }
 
 .btn-primary {
