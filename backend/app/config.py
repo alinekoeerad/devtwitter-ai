@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "openai_compat"] = "gemini"
     gemini_api_key: str = ""
     primary_llm_model: str = "gemini-2.5-flash"
-    fast_llm_model: str = "gemini-2.5-flash-lite"
+    fast_llm_model: str = "gemini-3.5-flash-lite"
 
     # Optional OpenAI-Compatible Free-Tier Provider (Groq, OpenRouter :free)
     openai_compat_base_url: str = ""

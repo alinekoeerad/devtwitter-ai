@@ -1,6 +1,7 @@
 """Provider-agnostic async LLM client supporting Google Gemini and OpenAI-compatible APIs."""
 
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from app.config import Settings
 from app.utils.retry import DailyCostTracker, retry_async
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 _GEMINI_MODEL_RE = re.compile(r"^gemini-[a-z0-9._-]{2,60}$", re.IGNORECASE)
 _request_llm_override: ContextVar[tuple[str | None, str | None]] = ContextVar(
     "request_llm_override", default=(None, None)
@@ -157,22 +159,41 @@ class LLMClient:
             )
             raw = (resp.choices[0].message.content or "{}").strip()
         elif genai_client is not None:
-            config_kwargs: dict[str, Any] = {
-                "system_instruction": system_prompt,
-                "temperature": 0.0,
-                "response_mime_type": "application/json",
-            }
-            thinking_cfg_cls = getattr(types, "ThinkingConfig", None)
-            if thinking_cfg_cls is not None and "2.5" in model.lower():
-                config_kwargs["thinking_config"] = thinking_cfg_cls(thinking_budget=0)
-            resp = await retry_async(
-                lambda: genai_client.aio.models.generate_content(
-                    model=model,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(**config_kwargs),
+            async def _call_gemini(target_model: str) -> str:
+                config_kwargs: dict[str, Any] = {
+                    "system_instruction": system_prompt,
+                    "temperature": 0.0,
+                    "response_mime_type": "application/json",
+                }
+                thinking_cfg_cls = getattr(types, "ThinkingConfig", None)
+                if thinking_cfg_cls is not None and "2.5" in target_model.lower():
+                    config_kwargs["thinking_config"] = thinking_cfg_cls(thinking_budget=0)
+                resp = await retry_async(
+                    lambda: genai_client.aio.models.generate_content(
+                        model=target_model,
+                        contents=user_prompt,
+                        config=types.GenerateContentConfig(**config_kwargs),
+                    )
                 )
-            )
-            raw = (resp.text or "{}").strip()
+                return (resp.text or "{}").strip()
+
+            try:
+                raw = await _call_gemini(model)
+            except Exception as exc:
+                err_msg = str(exc)
+                if (
+                    fast
+                    and model != self.settings.primary_llm_model
+                    and ("404" in err_msg or "NOT_FOUND" in err_msg)
+                ):
+                    logger.warning(
+                        "Fast model %s returned 404/NOT_FOUND; falling back to %s",
+                        model,
+                        self.settings.primary_llm_model,
+                    )
+                    raw = await _call_gemini(self.settings.primary_llm_model)
+                else:
+                    raise
         else:
             raise RuntimeError("No LLM API key configured (GEMINI_API_KEY or OPENAI_COMPAT_API_KEY).")
 

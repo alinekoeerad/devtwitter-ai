@@ -247,7 +247,7 @@ async def chat_sync(
             cited_ids: list[int] = []
         else:
             allowed_ids = {c.message_id for c in chunks}
-            if analysis.intent == "history_only":
+            if analysis.intent != "chitchat":
                 allowed_ids |= prior_cited
 
             token_iter, cfilter = await state.generator.stream_verified(
@@ -371,7 +371,7 @@ async def chat_stream(
                 return
 
             allowed_ids = {c.message_id for c in chunks}
-            if analysis.intent == "history_only":
+            if analysis.intent != "chitchat":
                 allowed_ids |= prior_cited
 
             with use_request_llm_override(x_gemini_api_key, validated_model):

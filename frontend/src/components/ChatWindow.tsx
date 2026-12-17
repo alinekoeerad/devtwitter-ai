@@ -252,12 +252,10 @@ export function ChatWindow() {
       activeFilters,
       {
         onToken: (tok) => {
-          setMessages((prev) => {
-            latestMsgs = prev.map((m) =>
-              m.id === assistantId ? { ...m, content: m.content + tok, isError: false } : m
-            );
-            return latestMsgs;
-          });
+          latestMsgs = latestMsgs.map((m) =>
+            m.id === assistantId ? { ...m, content: m.content + tok, isError: false } : m
+          );
+          setMessages(latestMsgs);
         },
         onSources: (sources, metadata, returnedSid, updatedQuota) => {
           if (returnedSid && returnedSid !== activeSid) {
@@ -267,34 +265,28 @@ export function ChatWindow() {
           if (updatedQuota) {
             setQuota(updatedQuota);
           }
-          setMessages((prev) => {
-            latestMsgs = prev.map((m) =>
-              m.id === assistantId ? { ...m, sources, metadata } : m
-            );
-            return latestMsgs;
-          });
+          latestMsgs = latestMsgs.map((m) =>
+            m.id === assistantId ? { ...m, sources, metadata } : m
+          );
+          setMessages(latestMsgs);
         },
         onQuotaExceeded: () => {
-          setMessages((prev) => {
-            latestMsgs = prev.filter((m) => m.id !== assistantId);
-            return latestMsgs;
-          });
+          latestMsgs = latestMsgs.filter((m) => m.id !== assistantId);
+          setMessages(latestMsgs);
           setQuota((q) => (q ? { ...q, remaining: 0 } : q));
           setApiModalOpen(true);
         },
         onError: (err) => {
-          setMessages((prev) => {
-            latestMsgs = prev.map((m) =>
-              m.id === assistantId
-                ? {
-                    ...m,
-                    content: `خطا در ارتباط با سرور: ${err.message}`,
-                    isError: true,
-                  }
-                : m
-            );
-            return latestMsgs;
-          });
+          latestMsgs = latestMsgs.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: `خطا در ارتباط با سرور: ${err.message}`,
+                  isError: true,
+                }
+              : m
+          );
+          setMessages(latestMsgs);
         },
       },
       {

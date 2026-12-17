@@ -1,10 +1,13 @@
 """Single-call intent router, conversational rewriter, filter extractor & bilingual expander."""
 
+import logging
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from app.rag.llm_client import LLMClient
+
+logger = logging.getLogger(__name__)
 
 _ANALYZER_SYSTEM_PROMPT = """You are a query routing and search-expansion assistant for a Persian/English software engineering archive (@DevTwitter).
 Given the conversation history and the user's latest message, output a JSON object with exact keys:
@@ -12,9 +15,9 @@ Given the conversation history and the user's latest message, output a JSON obje
   - Use "chitchat" ONLY for pure greetings/thanks with no technical question (e.g. "سلام", "ممنون").
   - Use "history_only" ONLY when the user asks to reformat/translate/explain code or text ALREADY present in the previous assistant message (e.g. "کدش رو به TypeScript بنویس", "خلاصه‌اش کن") without needing new archive posts.
   - Whenever uncertain (e.g. "یه مثال دیگه بده", "ابزار دیگه‌ای هم هست؟", or any technical topic), ALWAYS default to "retrieve".
-- "standalone_query": self-contained rewrite of the user query resolving pronouns from history.
-- "persian_query": concise Persian search query optimized for retrieval.
-- "english_query": concise English technical translation/keywords for cross-lingual matching.
+- "standalone_query": self-contained rewrite of the user query resolving pronouns and implicit references from history. CRITICAL: For vague follow-ups like "یه مثال دیگه؟", "ابزار دیگه‌ای هست؟", "بیشتر بگو", or "any other alternatives?", you MUST explicitly carry over the main technical topic/entity from the most recent conversation turns (e.g., if the prior turn discussed Postman alternatives, rewrite "یه ابزار دیگه هم هست؟" as "ابزارهای جایگزین Postman برای تست API در کانال").
+- "persian_query": concise Persian search query optimized for retrieval (preserving the anchored topic from standalone_query).
+- "english_query": concise English technical translation/keywords for cross-lingual matching (preserving the anchored topic/entities from standalone_query).
 - "year": integer year if explicitly requested (e.g. 2024), otherwise null.
 - "content_types": array of requested types from ["text", "link", "photo", "pdf", "audio", "video", "poll"], or [] if unspecified."""
 
@@ -45,7 +48,7 @@ class QueryAnalyzer:
     ) -> QueryAnalysis:
         """Analyze query in one structured LLM call, respecting explicit UI filters."""
         history_lines = [
-            f"{m['role'].upper()}: {m['content'][:500]}"
+            f"{m['role'].upper()}: {m['content'][:900]}"
             for m in history[-6:]
         ]
         history_block = "\n".join(history_lines) if history_lines else "(no prior turns)"
@@ -54,7 +57,8 @@ class QueryAnalyzer:
         raw: dict[str, Any] = {}
         try:
             raw = await self.llm.generate_json(_ANALYZER_SYSTEM_PROMPT, user_prompt, fast=True)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("QueryAnalyzer.analyze fallback due to %s: %s", type(exc).__name__, exc)
             raw = {}
 
         intent = raw.get("intent", "retrieve")

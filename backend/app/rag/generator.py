@@ -119,7 +119,7 @@ class AnswerGenerator:
         intent: str,
     ) -> str:
         history_block = "\n".join(
-            f"{m['role'].upper()}: {m['content'][:800]}" for m in history[-6:]
+            f"{m['role'].upper()}: {m['content'][:1600]}" for m in history[-6:]
         )
         if intent in {"chitchat", "history_only"} or not chunks:
             return (
