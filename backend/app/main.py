@@ -86,9 +86,16 @@ app = FastAPI(
 app.state.limiter = routes_chat.limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+_origins_raw = (get_settings().allowed_origins or "*").strip()
+_allowed_origins = (
+    ["*"]
+    if _origins_raw == "*"
+    else [o.strip() for o in _origins_raw.split(",") if o.strip()]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

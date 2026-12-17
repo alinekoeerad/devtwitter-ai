@@ -68,3 +68,15 @@ def test_telegram_session_requires_valid_x_bot_secret() -> None:
 
     sid, channel = _resolve_and_authorize_session("tg_123456", "super_secret", "super_secret")
     assert sid == "tg_123456" and channel == "telegram"
+
+
+def test_citation_stream_supports_multi_id_brackets() -> None:
+    """Multi-ID brackets like [Post #8275, #8292, #99999] expand to valid [Post #ID] tokens only."""
+    from app.rag.generator import CitationStreamFilter
+
+    cf = CitationStreamFilter(allowed_post_ids={8275, 8292})
+    text = "توضیح [Post #8275, #8292, #99999] و پایان."
+    out = "".join(cf.feed(ch) for ch in text) + cf.flush()
+    assert "[Post #8275] [Post #8292]" in out
+    assert "99999" not in out
+    assert cf.cited_ids == [8275, 8292]

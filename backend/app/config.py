@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "openai_compat"] = "gemini"
     gemini_api_key: str = ""
     primary_llm_model: str = "gemini-2.5-flash"
-    fast_llm_model: str = "gemini-2.5-flash"
+    fast_llm_model: str = "gemini-2.5-flash-lite"
 
     # Optional OpenAI-Compatible Free-Tier Provider (Groq, OpenRouter :free)
     openai_compat_base_url: str = ""
@@ -62,10 +62,12 @@ class Settings(BaseSettings):
     chat_rate_limit: str = "20/minute"
     max_history_turns: int = 8
     default_daily_free_quota: int = 20
+    allowed_origins: str = "http://localhost:3010,http://127.0.0.1:3010,http://localhost:3000"
 
     # Telegram Bot
     telegram_bot_token: str = ""
     enable_telegram_bot: bool = True
+    telegram_admin_ids: str = ""
 
     # RAG Tuning
     reaction_boost_weight: float = 0.05

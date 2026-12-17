@@ -21,6 +21,7 @@ import {
   type SourceItem,
   type StoredSessionSummary,
   clearAllStoredSessions,
+  deleteServerSession,
   deleteStoredSession,
   exportChatToMarkdown,
   fetchArchiveStats,
@@ -41,6 +42,7 @@ import {
 } from "@/lib/api";
 import { ApiSettingsModal } from "./ApiSettingsModal";
 import { DevTwitterLogo } from "./DevTwitterLogo";
+import { FilterBar } from "./FilterBar";
 import { FilterSidebar } from "./FilterSidebar";
 import { MessageBubble } from "./MessageBubble";
 import { PostInspectorDrawer } from "./PostInspectorDrawer";
@@ -499,6 +501,7 @@ export function ChatWindow() {
         onDeleteSession={(sid) => {
           const next = deleteStoredSession(sid);
           setSessions(next);
+          void deleteServerSession(sid);
           if (sid === sessionId) handleNewChat();
           showToast("گفتگو حذف شد");
         }}
@@ -668,7 +671,11 @@ export function ChatWindow() {
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-subtle">
-                  {renderFilterChips(false)}
+                  <FilterBar
+                    availableYears={availableYears}
+                    filters={filters}
+                    onChangeFilters={setFilters}
+                  />
 
                   <button
                     type="button"
@@ -815,7 +822,12 @@ export function ChatWindow() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-subtle px-1">
-                  {renderFilterChips(true)}
+                  <FilterBar
+                    availableYears={availableYears}
+                    filters={filters}
+                    onChangeFilters={setFilters}
+                    compact
+                  />
                   <span className="text-muted hidden sm:inline font-mono text-[10px]" dir="ltr">
                     Enter ↵
                   </span>

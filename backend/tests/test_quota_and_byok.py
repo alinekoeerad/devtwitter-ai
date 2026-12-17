@@ -161,3 +161,33 @@ async def test_build_sources_payload_uses_rerank_score(tmp_path: Path) -> None:
     assert "Dozzle" in sources[0]["matched_excerpt"]
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_delete_session_endpoint_and_tg_auth(tmp_path: Path) -> None:
+    """DELETE /api/v1/sessions/{id} deletes web sessions and rejects unauthorized tg_* calls."""
+    from app.api import routes_chat
+    from app.db.sqlite import ChatSessionModel
+
+    db_path = tmp_path / "sess_del.db"
+    engine, session_maker = create_engine_and_session(str(db_path))
+    await init_db(engine)
+
+    async with session_maker() as db:
+        db.add(ChatSessionModel(session_id="web-abc-123", channel="web"))
+        await db.commit()
+
+    app = FastAPI()
+    app.include_router(routes_chat.router)
+    app.state.settings = Settings(bot_internal_secret="bot-sec")
+    app.state.session_maker = session_maker
+
+    with TestClient(app) as client:
+        res_del = client.delete("/api/v1/sessions/web-abc-123")
+        assert res_del.status_code == 200
+        assert res_del.json()["status"] == "deleted"
+
+        res_tg_forbidden = client.delete("/api/v1/sessions/tg_999")
+        assert res_tg_forbidden.status_code == 403
+
+    await engine.dispose()

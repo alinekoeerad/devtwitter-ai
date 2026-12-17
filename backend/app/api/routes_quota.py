@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from google import genai
+from sqlalchemy import delete
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.config import Settings
@@ -161,6 +162,13 @@ async def check_and_consume_quota(
             )
         )
         await db.execute(stmt)
+        # Prune stale daily quota records older than 7 days
+        cutoff = now - timedelta(days=7)
+        await db.execute(
+            delete(DailyQuotaModel)
+            .where(DailyQuotaModel.updated_at < cutoff)
+            .execution_options(synchronize_session=False)
+        )
         await db.commit()
         db.expire_all()
         updated_row = await db.get(DailyQuotaModel, quota_key)

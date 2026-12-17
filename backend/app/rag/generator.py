@@ -6,7 +6,8 @@ from collections.abc import AsyncIterator
 from app.rag.llm_client import LLMClient
 from app.rag.retriever import RetrievedChunk
 
-_CITATION_FULL_RE = re.compile(r"^\[Post #(\d+)\]$")
+_CITATION_FULL_RE = re.compile(r"^\[Post\s+#(\d+(?:\s*,\s*(?:Post\s+)?#\d+)*)\]$")
+_CITATION_ID_RE = re.compile(r"#(\d+)")
 _PREFIX_TARGET = "[Post #"
 
 ABSTENTION_MESSAGE = (
@@ -61,20 +62,24 @@ class CitationStreamFilter:
                 self._buf = ""
                 continue
 
-            # Past "[Post #": expect digits then "]"
+            # Past "[Post #": expect digits, ',', '#', 'Post', or spaces then "]"
             if ch == "]":
                 match = _CITATION_FULL_RE.match(self._buf)
                 if match:
-                    pid = int(match.group(1))
-                    if pid in self.allowed_post_ids:
-                        out.append(self._buf)
-                        if pid not in self.cited_ids:
-                            self.cited_ids.append(pid)
-                    # If pid not in whitelist, strip the fabricated marker silently
+                    raw_ids = [int(x) for x in _CITATION_ID_RE.findall(self._buf)]
+                    valid_tokens: list[str] = []
+                    for pid in raw_ids:
+                        if pid in self.allowed_post_ids:
+                            valid_tokens.append(f"[Post #{pid}]")
+                            if pid not in self.cited_ids:
+                                self.cited_ids.append(pid)
+                    if valid_tokens:
+                        out.append(" ".join(valid_tokens))
+                    # If no pid is in whitelist, strip the fabricated marker silently
                 else:
                     out.append(self._buf)
                 self._buf = ""
-            elif ch.isdigit() and len(self._buf) <= 20:
+            elif (ch.isdigit() or ch in {",", "#", " ", "P", "o", "s", "t"}) and len(self._buf) <= 64:
                 continue
             else:
                 # Malformed bracketed text: release buffer immediately

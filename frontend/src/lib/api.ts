@@ -366,6 +366,17 @@ export async function fetchPostDetail(messageId: number): Promise<PostDetail> {
   return res.json();
 }
 
+export async function deleteServerSession(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  try {
+    await fetch(`${API_BASE_URL}/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+  } catch {
+    /* Non-fatal if backend is offline */
+  }
+}
+
 export async function streamChat(
   query: string,
   sessionId: string,

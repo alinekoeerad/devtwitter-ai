@@ -420,3 +420,21 @@ async def chat_stream(
             yield f"event: error\ndata: {json.dumps({'message': user_msg}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(_sse_events(), media_type="text/event-stream")
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    request: Request,
+    session_id: str,
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret"),
+) -> dict[str, Any]:
+    """Delete a server-side chat session and its messages (tg_* requires X-Bot-Secret)."""
+    settings = request.app.state.settings
+    _resolve_and_authorize_session(session_id, x_bot_secret, settings.bot_internal_secret)
+    async with request.app.state.session_maker() as db:
+        sess = await db.get(ChatSessionModel, session_id)
+        if sess is not None:
+            await db.delete(sess)
+            await db.commit()
+            return {"status": "deleted", "session_id": session_id}
+    return {"status": "not_found", "session_id": session_id}

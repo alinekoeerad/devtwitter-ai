@@ -156,8 +156,18 @@ async def cmd_stats(message: Message) -> None:
 
 @router.message(Command("sync"))
 async def cmd_sync(message: Message) -> None:
-    """Trigger incremental sync on the backend (requires ADMIN_API_KEY)."""
+    """Trigger incremental sync on the backend (requires TELEGRAM_ADMIN_IDS + ADMIN_API_KEY)."""
     settings = get_settings()
+    allowed_ids = {
+        int(x.strip())
+        for x in (settings.telegram_admin_ids or "").split(",")
+        if x.strip().isdigit()
+    }
+    user_id = message.from_user.id if message.from_user else None
+    if not allowed_ids or user_id not in allowed_ids:
+        await message.answer("⛔ این دستور فقط برای ادمین‌های مجاز ربات فعال است.")
+        return
+
     if not settings.admin_api_key:
         await message.answer("⚠️ کلید ادمین (`ADMIN_API_KEY`) در سرور تنظیم نشده است.", parse_mode="Markdown")
         return
