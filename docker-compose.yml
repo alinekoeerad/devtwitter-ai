@@ -26,7 +26,7 @@ services:
       HF_HOME: /app/fastembed_cache
     volumes:
       - ./backend/data:/app/data
-      - ./data/fastembed_cache:/app/fastembed_cache
+      - ${FASTEMBED_HOST_CACHE:-C:/Users/aline/AppData/Local/Temp/fastembed_cache}:/app/fastembed_cache
     depends_on:
       - qdrant
     healthcheck:
