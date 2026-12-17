@@ -17,6 +17,26 @@ async def get_post(request: Request, message_id: int) -> dict[str, Any]:
         row = await db.get(PostModel, message_id)
         if row is None:
             raise HTTPException(status_code=404, detail=f"Post #{message_id} not found.")
+
+        reply_ids = [int(pid) for pid in (row.child_reply_ids or [])]
+        replies: list[dict[str, Any]] = []
+        if reply_ids:
+            reply_rows = (
+                await db.execute(
+                    select(PostModel)
+                    .where(PostModel.message_id.in_(reply_ids))
+                    .order_by(PostModel.date_unixtime.asc())
+                )
+            ).scalars().all()
+            replies = [
+                {
+                    "message_id": r.message_id,
+                    "date_iso": r.date_iso,
+                    "clean_text": r.clean_text,
+                }
+                for r in reply_rows
+            ]
+
         return {
             "message_id": row.message_id,
             "year": row.year,
@@ -24,6 +44,7 @@ async def get_post(request: Request, message_id: int) -> dict[str, Any]:
             "telegram_url": row.telegram_url,
             "reply_to_message_id": row.reply_to_message_id,
             "child_reply_ids": row.child_reply_ids,
+            "replies": replies,
             "forwarded_from": row.forwarded_from,
             "hashtags": row.hashtags,
             "external_urls": row.external_urls,

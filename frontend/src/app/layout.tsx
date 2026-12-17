@@ -29,9 +29,10 @@ export default function RootLayout({
     <html
       lang="fa"
       dir="rtl"
+      data-theme="dark"
       className={`${vazirmatn.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="antialiased selection:bg-sky-500/30 selection:text-sky-100">
+      <body className="antialiased bg-app text-main selection:bg-cyan-500/30">
         {children}
       </body>
     </html>

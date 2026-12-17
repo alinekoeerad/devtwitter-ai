@@ -131,6 +131,16 @@ class ChatMessageModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class DailyQuotaModel(Base):
+    """Server-side per-IP daily free quota counter."""
+
+    __tablename__ = "daily_quotas"
+
+    quota_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 def create_engine_and_session(
     db_path: str,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:

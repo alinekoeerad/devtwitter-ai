@@ -11,7 +11,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 
-from app.api import routes_admin, routes_chat, routes_posts
+from app.api import routes_admin, routes_chat, routes_posts, routes_quota
 from app.config import get_settings
 from app.db.qdrant import BM25Encoder, LocalDenseEncoder, QdrantStore
 from app.db.sqlite import create_engine_and_session, init_db
@@ -97,6 +97,7 @@ app.add_middleware(
 app.include_router(routes_chat.router)
 app.include_router(routes_posts.router)
 app.include_router(routes_admin.router)
+app.include_router(routes_quota.router)
 
 
 @app.get("/health")

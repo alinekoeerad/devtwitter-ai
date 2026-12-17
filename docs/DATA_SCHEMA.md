@@ -179,3 +179,4 @@ Conversation history is loaded and persisted **strictly server-side** in SQLite 
 | :--- | :--- | :--- |
 | **`ChatSession`** | `session_id` (PK: `UUIDv4` for Web UI, `tg_<chat_id>` protected by `X-Bot-Secret` for Telegram), `channel` (`web` \| `telegram`), `active_year_filter`, `created_at`, `updated_at` | Isolates Web and Telegram sessions; blocks public access to `tg_*` IDs |
 | **`ChatMessage`** | `id` (PK), `session_id` (FK), `role` (`user` \| `assistant`), `content` (**sanitized** post-citation-check text), `cited_post_ids` (`JSON list[int]`), `created_at` | Stores verified turns for `history_only` whitelisting and contextualization |
+| **`DailyQuota`** | `quota_key` (PK: SHA-256 of client IP + UTC `YYYY-MM-DD`), `used_count`, `updated_at` | Enforces `DEFAULT_DAILY_FREE_QUOTA` server-side (bypassed by `X-Admin-Key` or BYOK `X-Gemini-Api-Key`) |

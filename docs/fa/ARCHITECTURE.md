@@ -201,9 +201,11 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | خلاصهٔ درخواست و پاسخ |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` برای `tg_*` | بدنه: `{ query, session_id, filters? }` -> `{ answer, sources[], query_metadata }` (تاریخچه از سرور خوانده می‌شود) |
-| `POST` | `/api/v1/chat/stream` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` برای `tg_*` | همان بدنهٔ `/chat` -> استریم توکن‌های SSE تاییدشده + رویداد نهایی `sources` |
-| `GET` | `/api/v1/posts/{message_id}` | Public | دریافت جزئیات کامل `EnrichedPost` برای پیش‌نمایش در UI |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`)؛ `X-Bot-Secret` برای `tg_*`؛ هدرهای اختیاری `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | بدنه: `{ query, session_id, filters? }` -> `{ answer, sources[], quota, query_metadata }` (تاریخچه و سهمیه از سرور) |
+| `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> استریم توکن‌های SSE تاییدشده + رویداد نهایی `sources` و `quota` |
+| `GET` | `/api/v1/posts/{message_id}` | Public | دریافت جزئیات کامل `EnrichedPost` به همراه `replies` برای پنل بازرسی پست |
+| `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key` | وضعیت سهمیهٔ رایگان روزانه سمت سرور، زمان بازنشانی یا وضعیت `owner`/`byok` |
+| `GET` | `/api/v1/models` | اختیاری `X-Gemini-Api-Key` | دریافت پویای مدل‌های `generateContent` جمینای (کش ۱ ساعته) و اعتبارسنجی کلید شخصی |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | اجرای همگام‌سازی تدریجی با مخزن GitHub |
 | `GET` | `/api/v1/stats` | Public | آمار پست‌های ایندکس‌شده به تفکیک سال (برای فیلترهای پویای UI)، نوع مدیا و آخرین Sync |
 | `GET` | `/health` | Public | بررسی سلامت اتصال به Qdrant Server و SQLite |

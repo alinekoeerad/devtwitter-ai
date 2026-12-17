@@ -2,7 +2,9 @@
 
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from google import genai
@@ -13,6 +15,38 @@ from app.config import Settings
 from app.utils.retry import DailyCostTracker, retry_async
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_GEMINI_MODEL_RE = re.compile(r"^gemini-[a-z0-9._-]{2,60}$", re.IGNORECASE)
+_request_llm_override: ContextVar[tuple[str | None, str | None]] = ContextVar(
+    "request_llm_override", default=(None, None)
+)
+
+
+def validate_gemini_model_name(model: str | None) -> str | None:
+    """Validate and normalize a user-supplied Gemini model ID."""
+    if model is None:
+        return None
+    cleaned = model.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("models/"):
+        cleaned = cleaned[len("models/") :]
+    if not _GEMINI_MODEL_RE.match(cleaned):
+        raise ValueError(f"Invalid Gemini model identifier: {cleaned}")
+    return cleaned
+
+
+@contextmanager
+def use_request_llm_override(
+    api_key: str | None, model: str | None
+) -> Iterator[None]:
+    """Temporarily bind a per-request BYOK Gemini API key and/or model via ContextVar."""
+    clean_key = api_key.strip() if api_key else None
+    clean_model = model.strip() if model else None
+    token = _request_llm_override.set((clean_key or None, clean_model or None))
+    try:
+        yield
+    finally:
+        _request_llm_override.reset(token)
 
 
 class LLMClient:
@@ -39,6 +73,18 @@ class LLMClient:
             return self.settings.openai_compat_model or "llama-3.3-70b-versatile"
         return self.settings.fast_llm_model if fast else self.settings.primary_llm_model
 
+    def _resolve_client_and_model(
+        self, fast: bool = False
+    ) -> tuple[genai.Client | None, AsyncOpenAI | None, str, bool]:
+        """Resolve active client & model, honoring per-request BYOK overrides."""
+        override_key, override_model = _request_llm_override.get()
+        if override_key:
+            model = override_model or self.settings.primary_llm_model
+            return genai.Client(api_key=override_key), None, model, True
+        if override_model and self._genai is not None:
+            return self._genai, None, override_model, False
+        return self._genai, self._openai, self._model_name(fast=fast), False
+
     async def generate_text(
         self,
         system_prompt: str,
@@ -48,12 +94,13 @@ class LLMClient:
         temperature: float = 0.2,
     ) -> str:
         """Generate a complete text response."""
-        self.cost_tracker.record(0.0005)
-        model = self._model_name(fast=fast)
+        genai_client, openai_client, model, is_byok = self._resolve_client_and_model(fast=fast)
+        if not is_byok:
+            self.cost_tracker.record(0.0005)
 
-        if self._openai is not None:
+        if openai_client is not None:
             resp = await retry_async(
-                lambda: self._openai.chat.completions.create(  # type: ignore[union-attr]
+                lambda: openai_client.chat.completions.create(
                     model=model,
                     temperature=temperature,
                     messages=[
@@ -64,11 +111,11 @@ class LLMClient:
             )
             return (resp.choices[0].message.content or "").strip()
 
-        if self._genai is None:
+        if genai_client is None:
             raise RuntimeError("No LLM API key configured (GEMINI_API_KEY or OPENAI_COMPAT_API_KEY).")
 
         resp = await retry_async(
-            lambda: self._genai.aio.models.generate_content(  # type: ignore[union-attr]
+            lambda: genai_client.aio.models.generate_content(
                 model=model,
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
@@ -87,12 +134,13 @@ class LLMClient:
         fast: bool = True,
     ) -> dict[str, Any]:
         """Generate and parse a JSON object response."""
-        self.cost_tracker.record(0.0003)
-        model = self._model_name(fast=fast)
+        genai_client, openai_client, model, is_byok = self._resolve_client_and_model(fast=fast)
+        if not is_byok:
+            self.cost_tracker.record(0.0003)
 
-        if self._openai is not None:
+        if openai_client is not None:
             resp = await retry_async(
-                lambda: self._openai.chat.completions.create(  # type: ignore[union-attr]
+                lambda: openai_client.chat.completions.create(
                     model=model,
                     temperature=0.0,
                     response_format={"type": "json_object"},
@@ -103,9 +151,9 @@ class LLMClient:
                 )
             )
             raw = (resp.choices[0].message.content or "{}").strip()
-        elif self._genai is not None:
+        elif genai_client is not None:
             resp = await retry_async(
-                lambda: self._genai.aio.models.generate_content(  # type: ignore[union-attr]
+                lambda: genai_client.aio.models.generate_content(
                     model=model,
                     contents=user_prompt,
                     config=types.GenerateContentConfig(
@@ -135,11 +183,12 @@ class LLMClient:
         temperature: float = 0.2,
     ) -> AsyncIterator[str]:
         """Stream text tokens asynchronously."""
-        self.cost_tracker.record(0.0008)
-        model = self._model_name(fast=fast)
+        genai_client, openai_client, model, is_byok = self._resolve_client_and_model(fast=fast)
+        if not is_byok:
+            self.cost_tracker.record(0.0008)
 
-        if self._openai is not None:
-            stream = await self._openai.chat.completions.create(
+        if openai_client is not None:
+            stream = await openai_client.chat.completions.create(
                 model=model,
                 temperature=temperature,
                 stream=True,
@@ -154,10 +203,10 @@ class LLMClient:
                     yield delta
             return
 
-        if self._genai is None:
+        if genai_client is None:
             raise RuntimeError("No LLM API key configured (GEMINI_API_KEY or OPENAI_COMPAT_API_KEY).")
 
-        async for chunk in await self._genai.aio.models.generate_content_stream(
+        async for chunk in await genai_client.aio.models.generate_content_stream(
             model=model,
             contents=user_prompt,
             config=types.GenerateContentConfig(

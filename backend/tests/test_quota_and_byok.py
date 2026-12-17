@@ -1,0 +1,135 @@
+"""Tests for server-side daily quota, owner bypass, BYOK model validation, and live model discovery."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.api import routes_quota
+from app.config import Settings
+from app.db.sqlite import create_engine_and_session, init_db
+from app.rag.llm_client import validate_gemini_model_name
+
+
+def _fake_request(ip: str = "203.0.113.10") -> SimpleNamespace:
+    return SimpleNamespace(headers={}, client=SimpleNamespace(host=ip))
+
+
+@pytest.mark.asyncio
+async def test_server_daily_quota_enforced_and_bypassed(tmp_path: Path) -> None:
+    """Free users hit 429 at limit, while owner and BYOK bypass quota."""
+    db_path = tmp_path / "quota.db"
+    engine, session_maker = create_engine_and_session(str(db_path))
+    await init_db(engine)
+
+    settings = Settings(default_daily_free_quota=2, admin_api_key="owner-secret")
+    req = _fake_request("198.51.100.7")
+
+    q1 = await routes_quota.check_and_consume_quota(
+        session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+    )
+    assert q1["mode"] == "free"
+    assert q1["used"] == 1
+    assert q1["remaining"] == 1
+
+    q2 = await routes_quota.check_and_consume_quota(
+        session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+    )
+    assert q2["used"] == 2
+    assert q2["remaining"] == 0
+
+    with pytest.raises(HTTPException) as exc_info:
+        await routes_quota.check_and_consume_quota(
+            session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+        )
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.detail["code"] == "quota_exceeded"
+
+    # Owner and BYOK bypass quota even after free limit is exhausted
+    owner_q = await routes_quota.check_and_consume_quota(
+        session_maker, req, settings, is_owner=True, is_byok=False, is_telegram=False
+    )
+    assert owner_q["mode"] == "owner"
+    assert owner_q["remaining"] is None
+
+    byok_q = await routes_quota.check_and_consume_quota(
+        session_maker, req, settings, is_owner=False, is_byok=True, is_telegram=False
+    )
+    assert byok_q["mode"] == "byok"
+    assert byok_q["remaining"] is None
+
+    await engine.dispose()
+
+
+def test_validate_gemini_model_name() -> None:
+    """Model validator allows future gemini-* IDs and rejects non-Gemini/malformed IDs."""
+    assert validate_gemini_model_name("gemini-2.5-flash") == "gemini-2.5-flash"
+    assert validate_gemini_model_name("models/gemini-3.0-pro-exp") == "gemini-3.0-pro-exp"
+    assert validate_gemini_model_name("  ") is None
+
+    with pytest.raises(ValueError):
+        validate_gemini_model_name("gpt-4o")
+    with pytest.raises(ValueError):
+        validate_gemini_model_name("gemini-2.5/../../secret")
+
+
+def test_models_endpoint_filters_and_rejects_bad_user_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GET /api/v1/models filters non-chat models and returns 401 for invalid user BYOK keys."""
+    routes_quota._model_cache.clear()
+    app = FastAPI()
+    app.include_router(routes_quota.router)
+    app.state.settings = Settings(gemini_api_key="server-key", primary_llm_model="gemini-2.5-flash")
+    app.state.session_maker = MagicMock()
+
+    fake_models = [
+        SimpleNamespace(
+            name="models/gemini-2.5-flash",
+            display_name="Gemini 2.5 Flash",
+            description="Fast model",
+            supported_actions=["generateContent"],
+            input_token_limit=1000000,
+            output_token_limit=8192,
+        ),
+        SimpleNamespace(
+            name="models/gemini-embedding-001",
+            display_name="Embedding",
+            description="Embeddings",
+            supported_actions=["embedContent"],
+            input_token_limit=2048,
+            output_token_limit=0,
+        ),
+        SimpleNamespace(
+            name="models/gemini-3.0-pro-preview",
+            display_name="Gemini 3.0 Pro Preview",
+            description="Future model",
+            supported_actions=["generateContent"],
+            input_token_limit=2000000,
+            output_token_limit=16384,
+        ),
+    ]
+
+    class FakeGenAI:
+        def __init__(self, api_key: str) -> None:
+            self.api_key = api_key
+            self.models = SimpleNamespace(list=self._list)
+
+        def _list(self):
+            if self.api_key == "bad-user-key":
+                raise RuntimeError("API_KEY_INVALID")
+            return fake_models
+
+    monkeypatch.setattr(routes_quota.genai, "Client", FakeGenAI)
+
+    with TestClient(app) as client:
+        res_ok = client.get("/api/v1/models")
+        assert res_ok.status_code == 200
+        ids = [m["id"] for m in res_ok.json()["models"]]
+        assert "gemini-2.5-flash" in ids
+        assert "gemini-3.0-pro-preview" in ids
+        assert "gemini-embedding-001" not in ids
+
+        res_bad = client.get("/api/v1/models", headers={"X-Gemini-Api-Key": "bad-user-key"})
+        assert res_bad.status_code == 401

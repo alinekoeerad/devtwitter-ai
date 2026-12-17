@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     bot_internal_secret: str = "change_me_bot_secret"
     chat_rate_limit: str = "20/minute"
     max_history_turns: int = 8
+    default_daily_free_quota: int = 20
 
     # Telegram Bot
     telegram_bot_token: str = ""

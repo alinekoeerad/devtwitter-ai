@@ -13,9 +13,11 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import select
 
+from app.api.routes_quota import check_and_consume_quota
 from app.config import get_settings
 from app.db.sqlite import ChatMessageModel, ChatSessionModel, PostModel
 from app.rag.generator import ABSTENTION_MESSAGE
+from app.rag.llm_client import use_request_llm_override, validate_gemini_model_name
 from app.rag.retriever import RetrievedChunk
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
@@ -137,6 +139,10 @@ async def _build_sources_payload(
     for pid in ordered_ids:
         post_row = post_map.get(pid)
         chunk = by_id.get(pid)
+        relevance_pct = (
+            min(99, max(50, int(round(chunk.score * 100)))) if chunk is not None else None
+        )
+        matched_excerpt = chunk.text[:320] if chunk is not None else None
         if post_row is not None:
             sources.append(
                 {
@@ -147,6 +153,8 @@ async def _build_sources_payload(
                     "content_types": post_row.content_types,
                     "external_urls": post_row.external_urls,
                     "snippet": (post_row.clean_text or "")[:280],
+                    "relevance_pct": relevance_pct,
+                    "matched_excerpt": matched_excerpt,
                 }
             )
         elif chunk is not None:
@@ -159,6 +167,8 @@ async def _build_sources_payload(
                     "content_types": chunk.content_types,
                     "external_urls": chunk.external_urls,
                     "snippet": chunk.text[:280],
+                    "relevance_pct": relevance_pct,
+                    "matched_excerpt": matched_excerpt,
                 }
             )
     return sources
@@ -174,61 +184,81 @@ async def chat_sync(
     request: Request,
     body: ChatRequest,
     x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret"),
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+    x_gemini_model: str | None = Header(default=None, alias="X-Gemini-Model"),
 ) -> dict[str, Any]:
     """Synchronous RAG chat endpoint."""
     t0 = time.perf_counter()
     state = request.app.state
     settings = state.settings
 
+    try:
+        validated_model = validate_gemini_model_name(x_gemini_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     session_id, channel = _resolve_and_authorize_session(
         body.session_id, x_bot_secret, settings.bot_internal_secret
     )
+    is_owner = bool(x_admin_key and settings.admin_api_key and x_admin_key == settings.admin_api_key)
+    is_byok = bool(x_gemini_api_key and x_gemini_api_key.strip())
+    quota_info = await check_and_consume_quota(
+        state.session_maker,
+        request,
+        settings,
+        is_owner=is_owner,
+        is_byok=is_byok,
+        is_telegram=(channel == "telegram"),
+    )
+
     history, prior_cited = await _load_server_history(
         state.session_maker, session_id, channel, settings.max_history_turns
     )
 
-    t_qa = time.perf_counter()
-    analysis = await state.query_analyzer.analyze(
-        query=body.query,
-        history=history,
-        explicit_year=body.filters.year if body.filters else None,
-        explicit_content_types=body.filters.content_types if body.filters else None,
-    )
-    qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)
-
-    chunks: list[RetrievedChunk] = []
-    abstained = False
-    top_score = 0.0
-    reranker_used = "none"
-    ret_ms = 0.0
-
-    if analysis.intent == "retrieve":
-        t_ret = time.perf_counter()
-        ret_res = await state.retriever.retrieve(analysis)
-        ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
-        chunks = ret_res.chunks
-        abstained = ret_res.abstained
-        top_score = ret_res.top_rerank_score
-        reranker_used = ret_res.reranker_used
-
-    if abstained:
-        answer = ABSTENTION_MESSAGE
-        cited_ids: list[int] = []
-    else:
-        allowed_ids = {c.message_id for c in chunks}
-        if analysis.intent == "history_only":
-            allowed_ids |= prior_cited
-
-        token_iter, cfilter = await state.generator.stream_verified(
-            query=analysis.standalone_query,
-            chunks=chunks,
+    with use_request_llm_override(x_gemini_api_key, validated_model):
+        t_qa = time.perf_counter()
+        analysis = await state.query_analyzer.analyze(
+            query=body.query,
             history=history,
-            intent=analysis.intent,
-            allowed_post_ids=allowed_ids,
+            explicit_year=body.filters.year if body.filters else None,
+            explicit_content_types=body.filters.content_types if body.filters else None,
         )
-        parts = [tok async for tok in token_iter]
-        answer = "".join(parts)
-        cited_ids = cfilter.cited_ids
+        qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)
+
+        chunks: list[RetrievedChunk] = []
+        abstained = False
+        top_score = 0.0
+        reranker_used = "none"
+        ret_ms = 0.0
+
+        if analysis.intent == "retrieve":
+            t_ret = time.perf_counter()
+            ret_res = await state.retriever.retrieve(analysis)
+            ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
+            chunks = ret_res.chunks
+            abstained = ret_res.abstained
+            top_score = ret_res.top_rerank_score
+            reranker_used = ret_res.reranker_used
+
+        if abstained:
+            answer = ABSTENTION_MESSAGE
+            cited_ids: list[int] = []
+        else:
+            allowed_ids = {c.message_id for c in chunks}
+            if analysis.intent == "history_only":
+                allowed_ids |= prior_cited
+
+            token_iter, cfilter = await state.generator.stream_verified(
+                query=analysis.standalone_query,
+                chunks=chunks,
+                history=history,
+                intent=analysis.intent,
+                allowed_post_ids=allowed_ids,
+            )
+            parts = [tok async for tok in token_iter]
+            answer = "".join(parts)
+            cited_ids = cfilter.cited_ids
 
     await _persist_turn(state.session_maker, session_id, body.query, answer, cited_ids)
     sources = await _build_sources_payload(state.session_maker, chunks, cited_ids)
@@ -238,6 +268,7 @@ async def chat_sync(
         "session_id": session_id,
         "answer": answer,
         "sources": sources,
+        "quota": quota_info,
         "query_metadata": {
             "intent": analysis.intent,
             "standalone_query": analysis.standalone_query,
@@ -257,42 +288,62 @@ async def chat_stream(
     request: Request,
     body: ChatRequest,
     x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret"),
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+    x_gemini_model: str | None = Header(default=None, alias="X-Gemini-Model"),
 ) -> StreamingResponse:
     """Server-Sent Events (SSE) RAG chat endpoint with CitationStreamFilter."""
     t0 = time.perf_counter()
     state = request.app.state
     settings = state.settings
 
+    try:
+        validated_model = validate_gemini_model_name(x_gemini_model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     session_id, channel = _resolve_and_authorize_session(
         body.session_id, x_bot_secret, settings.bot_internal_secret
     )
+    is_owner = bool(x_admin_key and settings.admin_api_key and x_admin_key == settings.admin_api_key)
+    is_byok = bool(x_gemini_api_key and x_gemini_api_key.strip())
+    quota_info = await check_and_consume_quota(
+        state.session_maker,
+        request,
+        settings,
+        is_owner=is_owner,
+        is_byok=is_byok,
+        is_telegram=(channel == "telegram"),
+    )
+
     history, prior_cited = await _load_server_history(
         state.session_maker, session_id, channel, settings.max_history_turns
     )
 
-    t_qa = time.perf_counter()
-    analysis = await state.query_analyzer.analyze(
-        query=body.query,
-        history=history,
-        explicit_year=body.filters.year if body.filters else None,
-        explicit_content_types=body.filters.content_types if body.filters else None,
-    )
-    qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)
+    with use_request_llm_override(x_gemini_api_key, validated_model):
+        t_qa = time.perf_counter()
+        analysis = await state.query_analyzer.analyze(
+            query=body.query,
+            history=history,
+            explicit_year=body.filters.year if body.filters else None,
+            explicit_content_types=body.filters.content_types if body.filters else None,
+        )
+        qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)
 
-    chunks: list[RetrievedChunk] = []
-    abstained = False
-    top_score = 0.0
-    reranker_used = "none"
-    ret_ms = 0.0
+        chunks: list[RetrievedChunk] = []
+        abstained = False
+        top_score = 0.0
+        reranker_used = "none"
+        ret_ms = 0.0
 
-    if analysis.intent == "retrieve":
-        t_ret = time.perf_counter()
-        ret_res = await state.retriever.retrieve(analysis)
-        ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
-        chunks = ret_res.chunks
-        abstained = ret_res.abstained
-        top_score = ret_res.top_rerank_score
-        reranker_used = ret_res.reranker_used
+        if analysis.intent == "retrieve":
+            t_ret = time.perf_counter()
+            ret_res = await state.retriever.retrieve(analysis)
+            ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
+            chunks = ret_res.chunks
+            abstained = ret_res.abstained
+            top_score = ret_res.top_rerank_score
+            reranker_used = ret_res.reranker_used
 
     async def _sse_events():
         ttft_ms: float | None = None
@@ -303,6 +354,7 @@ async def chat_stream(
             meta = {
                 "session_id": session_id,
                 "sources": [],
+                "quota": quota_info,
                 "query_metadata": {
                     "intent": analysis.intent,
                     "abstained": True,
@@ -320,18 +372,19 @@ async def chat_stream(
         if analysis.intent == "history_only":
             allowed_ids |= prior_cited
 
-        token_iter, cfilter = await state.generator.stream_verified(
-            query=analysis.standalone_query,
-            chunks=chunks,
-            history=history,
-            intent=analysis.intent,
-            allowed_post_ids=allowed_ids,
-        )
+        with use_request_llm_override(x_gemini_api_key, validated_model):
+            token_iter, cfilter = await state.generator.stream_verified(
+                query=analysis.standalone_query,
+                chunks=chunks,
+                history=history,
+                intent=analysis.intent,
+                allowed_post_ids=allowed_ids,
+            )
 
-        async for tok in token_iter:
-            if ttft_ms is None:
-                ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
-            yield f"event: token\ndata: {json.dumps({'text': tok}, ensure_ascii=False)}\n\n"
+            async for tok in token_iter:
+                if ttft_ms is None:
+                    ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
+                yield f"event: token\ndata: {json.dumps({'text': tok}, ensure_ascii=False)}\n\n"
 
         sanitized = cfilter.sanitized_text
         await _persist_turn(state.session_maker, session_id, body.query, sanitized, cfilter.cited_ids)
@@ -339,6 +392,7 @@ async def chat_stream(
         meta = {
             "session_id": session_id,
             "sources": sources,
+            "quota": quota_info,
             "query_metadata": {
                 "intent": analysis.intent,
                 "standalone_query": analysis.standalone_query,

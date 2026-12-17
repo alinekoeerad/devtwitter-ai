@@ -1,148 +1,244 @@
 "use client";
 
-import { Database, Filter, PlusCircle, RotateCcw } from "lucide-react";
-import type { ArchiveStats, ChatFilters } from "@/lib/api";
-import { ChannelAttributionCard } from "./ChannelAttributionCard";
+import { Clock, KeyRound, Plus, X } from "lucide-react";
+import type { ArchiveStats, QuotaStatus, StoredSessionSummary } from "@/lib/api";
+import { DevTwitterLogo } from "./DevTwitterLogo";
 
-const CONTENT_TYPE_OPTIONS = [
-  { id: "text", label: "متن" },
-  { id: "link", label: "لینک وب" },
-  { id: "photo", label: "تصویر" },
-  { id: "pdf", label: "PDF" },
-  { id: "audio", label: "صوت" },
-  { id: "video", label: "ویدیو" },
-];
+interface FilterSidebarProps {
+  collapsed: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  activeSessionId: string;
+  sessions: StoredSessionSummary[];
+  onSelectSession: (session: StoredSessionSummary) => void;
+  onNewChat: () => void;
+  stats: ArchiveStats | null;
+  quota: QuotaStatus | null;
+  onOpenApiModal: () => void;
+}
+
+function formatResetTime(seconds: number): string {
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  return `${hrs.toLocaleString("fa-IR")}:${String(mins).padStart(2, "0")}`;
+}
 
 export function FilterSidebar({
-  stats,
-  filters,
-  onChangeFilters,
+  collapsed,
+  mobileOpen,
+  onCloseMobile,
+  activeSessionId,
+  sessions,
+  onSelectSession,
   onNewChat,
-}: {
-  stats: ArchiveStats | null;
-  filters: ChatFilters;
-  onChangeFilters: (next: ChatFilters) => void;
-  onNewChat: () => void;
-}) {
-  const selectedTypes = filters.content_types ?? [];
+  stats,
+  quota,
+  onOpenApiModal,
+}: FilterSidebarProps) {
+  const isUnlimited = quota?.mode === "owner" || quota?.mode === "byok";
+  const limit = quota?.limit ?? 20;
+  const remaining = quota?.remaining ?? limit;
+  const pct = isUnlimited
+    ? 100
+    : Math.max(0, Math.min(100, Math.round((remaining / Math.max(1, limit)) * 100)));
 
-  const toggleType = (id: string) => {
-    const exists = selectedTypes.includes(id);
-    const nextTypes = exists
-      ? selectedTypes.filter((t) => t !== id)
-      : [...selectedTypes, id];
-    onChangeFilters({ ...filters, content_types: nextTypes });
-  };
+  const barColor = isUnlimited
+    ? "var(--status-ok)"
+    : remaining === 0
+    ? "var(--danger-text)"
+    : remaining <= 5
+    ? "var(--status-warn)"
+    : "var(--accent)";
 
-  return (
-    <aside className="flex h-full w-full flex-col justify-between gap-4 border-l border-slate-800/80 bg-slate-950/95 p-4">
-      <div className="space-y-5 overflow-y-auto">
+  const sidebarContent = (
+    <div className="flex flex-col justify-between h-full select-none">
+      {/* Top Section */}
+      <div className="p-3.5 flex flex-col gap-3.5 min-h-0 flex-1">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <button
+            type="button"
+            onClick={onNewChat}
+            className="flex items-center gap-2.5 text-right group"
+          >
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-surface border border-subtle p-1 shrink-0 group-hover:border-[var(--accent-border)] transition">
+              <DevTwitterLogo className="w-7 h-7" />
+            </div>
+            <div className="leading-tight">
+              <div className="font-bold text-sm tracking-tight" dir="ltr">
+                @DevTwitter <span className="text-accent">AI</span>
+              </div>
+              <div className="text-[11px] text-muted">دستیار هوشمند آرشیو</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="lg:hidden btn-ghost p-1.5 rounded-lg"
+            title="بستن منو"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onNewChat}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2.5 text-sm font-medium text-sky-200 transition hover:bg-sky-500/25"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-surface border border-subtle hover:border-[var(--border-strong)] transition text-xs font-medium text-main"
         >
-          <PlusCircle className="h-4 w-4" />
-          <span>گفتگوی جدید</span>
+          <span className="flex items-center gap-2">
+            <Plus className="w-3.5 h-3.5 text-accent" />
+            گفتگوی جدید
+          </span>
+          <kbd className="kbd-tag hidden sm:inline">Ctrl+K</kbd>
         </button>
 
-        {/* Archive Stats */}
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-            <Database className="h-4 w-4 text-sky-400" />
-            <span>وضعیت آرشیو ایندکس‌شده</span>
+        {/* Recent Chat History */}
+        <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
+          <div className="text-[11px] font-semibold text-muted px-2.5 pb-1">
+            گفتگوهای اخیر
           </div>
-          <p className="mt-2 text-lg font-bold text-slate-100">
-            {stats ? stats.total_posts.toLocaleString("fa-IR") : "—"} پست
-          </p>
-          {stats?.last_sync_at && (
-            <p className="mt-1 text-[11px] text-slate-400" dir="ltr">
-              Sync: {stats.last_sync_at.split("T")[0]}
-            </p>
-          )}
-        </div>
-
-        {/* Dynamic Year Filter from GET /api/v1/stats */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-              <Filter className="h-3.5 w-3.5 text-sky-400" />
-              فیلتر سال
-            </span>
-            {(filters.year || selectedTypes.length > 0) && (
-              <button
-                type="button"
-                onClick={() => onChangeFilters({ year: null, content_types: [] })}
-                className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
-              >
-                <RotateCcw className="h-3 w-3" />
-                پاک کردن
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChangeFilters({ ...filters, year: null })}
-              className={`rounded-lg px-2.5 py-1 text-xs transition ${
-                !filters.year
-                  ? "bg-sky-600 text-white"
-                  : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-              }`}
-            >
-              همه
-            </button>
-            {(stats?.years || []).map((y) => (
-              <button
-                key={y.year}
-                type="button"
-                onClick={() =>
-                  onChangeFilters({
-                    ...filters,
-                    year: filters.year === y.year ? null : y.year,
-                  })
-                }
-                className={`rounded-lg px-2.5 py-1 text-xs transition ${
-                  filters.year === y.year
-                    ? "bg-sky-600 text-white"
-                    : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-                }`}
-              >
-                {y.year} ({y.count})
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Content Type Filter */}
-        <div className="space-y-2">
-          <span className="block text-xs font-semibold text-slate-300">
-            نوع محتوا
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {CONTENT_TYPE_OPTIONS.map((opt) => {
-              const active = selectedTypes.includes(opt.id);
+          {sessions.length === 0 ? (
+            <div className="text-[11px] text-muted px-2.5 py-2">
+              هنوز گفتگویی ثبت نشده است.
+            </div>
+          ) : (
+            sessions.map((sess) => {
+              const isActive = sess.sessionId === activeSessionId;
               return (
                 <button
-                  key={opt.id}
+                  key={sess.sessionId}
                   type="button"
-                  onClick={() => toggleType(opt.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs transition ${
-                    active
-                      ? "bg-sky-600 text-white"
-                      : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+                  onClick={() => {
+                    onSelectSession(sess);
+                    onCloseMobile();
+                  }}
+                  className={`w-full flex items-center gap-2 text-right text-xs px-2.5 py-2 rounded-lg transition ${
+                    isActive
+                      ? "bg-[var(--bg-active)] text-main font-semibold"
+                      : "text-secondary hover-surface hover:text-main"
                   }`}
                 >
-                  {opt.label}
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isActive ? "bg-[var(--accent)]" : "bg-transparent"
+                    }`}
+                  />
+                  <span dir="auto" className="truncate">
+                    {sess.title}
+                  </span>
                 </button>
               );
-            })}
-          </div>
+            })
+          )}
         </div>
       </div>
 
-      <ChannelAttributionCard />
-    </aside>
+      {/* Footer: Quota + BYOK + Minimal @DevTwitter Attribution */}
+      <div className="p-3 border-t border-subtle space-y-2.5">
+        <div className="rounded-xl bg-surface border border-subtle p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-main flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-accent" />
+              سهمیه روزانه
+            </span>
+            <span className="text-[11px] font-semibold" style={{ color: barColor }}>
+              {quota?.mode === "owner"
+                ? "نامحدود (مالک)"
+                : quota?.mode === "byok"
+                ? "نامحدود (BYOK)"
+                : `${remaining.toLocaleString("fa-IR")} از ${limit.toLocaleString("fa-IR")}`}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="w-full h-1.5 rounded-full quota-bar-track overflow-hidden">
+              <div
+                className="h-full rounded-full quota-bar-fill"
+                style={{ width: `${pct}%`, backgroundColor: barColor }}
+              />
+            </div>
+            {!isUnlimited && quota && (
+              <div className="text-[10.5px] text-muted">
+                {remaining === 0
+                  ? "سهمیه امروز به پایان رسید"
+                  : `بازنشانی در ${formatResetTime(quota.reset_in_seconds)}`}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenApiModal}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-elevated border border-subtle hover:border-[var(--accent-border)] transition text-[11px] font-medium text-secondary hover:text-main"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <KeyRound className="w-3.5 h-3.5 text-accent shrink-0" />
+              <span className="truncate">
+                {quota?.mode === "owner"
+                  ? "دسترسی مالک فعال"
+                  : quota?.mode === "byok"
+                  ? "کلید Gemini فعال است"
+                  : "کلید Gemini شخصی"}
+              </span>
+            </span>
+            <span
+              className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-surface border border-subtle shrink-0"
+              style={{
+                color: isUnlimited ? "var(--verified-text)" : "var(--text-muted)",
+              }}
+              dir="ltr"
+            >
+              {isUnlimited ? "Active" : "BYOK"}
+            </span>
+          </button>
+        </div>
+
+        {/* Minimal Attribution Footer */}
+        <a
+          href="https://t.me/DevTwitter"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-xl bg-surface border border-subtle px-3 py-2.5 flex items-center justify-between gap-2 hover:border-[var(--accent-border)] transition"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <DevTwitterLogo className="w-4 h-4 shrink-0" />
+            <span className="font-mono text-[11px] font-semibold text-accent truncate" dir="ltr">
+              @DevTwitter
+            </span>
+          </div>
+          <span className="text-[10.5px] text-muted shrink-0">
+            {stats ? `${stats.total_posts.toLocaleString("fa-IR")} پست` : "آرشیو کانال"}
+          </span>
+        </a>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:block bg-sidebar border-l border-subtle shrink-0 h-full transition-all duration-200 overflow-hidden ${
+          collapsed ? "w-0 border-l-0 opacity-0 pointer-events-none" : "w-[274px]"
+        }`}
+      >
+        <div className="w-[274px] h-full">{sidebarContent}</div>
+      </aside>
+
+      {/* Mobile Overlay Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div
+            onClick={onCloseMobile}
+            className="fixed inset-0 bg-[var(--backdrop-bg)] backdrop-blur-sm"
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-[280px] max-w-[85vw] h-full bg-sidebar border-l border-subtle shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

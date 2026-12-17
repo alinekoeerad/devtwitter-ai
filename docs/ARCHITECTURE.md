@@ -177,9 +177,11 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | Request / Response Summary |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*` | Body: `{ query, session_id, filters? }` -> `{ answer, sources[], query_metadata }` (history loaded server-side) |
-| `POST` | `/api/v1/chat/stream` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*` | Same body as `/chat` -> Verified SSE token stream + final `sources` event |
-| `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details for UI preview |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*`; optional `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | Body: `{ query, session_id, filters? }` -> `{ answer, sources[], quota, query_metadata }` (history & quota enforced server-side) |
+| `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Verified SSE token stream + final `sources` & `quota` event |
+| `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details + `replies` for Post Inspector Drawer |
+| `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key` | Returns server-side daily free quota status, reset countdown, or `owner`/`byok` bypass status |
+| `GET` | `/api/v1/models` | Optional `X-Gemini-Api-Key` | Dynamically lists available `generateContent` Gemini models (1h cached) and validates user BYOK keys |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | Triggers incremental GitHub sync & indexing |
 | `GET` | `/api/v1/stats` | Public | Indexed post counts per year (used by dynamic UI filters), media breakdown, last sync |
 | `GET` | `/health` | Public | Liveness/readiness check for Qdrant Server & SQLite |

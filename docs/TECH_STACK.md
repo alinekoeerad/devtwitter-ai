@@ -115,7 +115,7 @@ devtwitter-ai/
 │   ├── public/images/devtwitter-logo.jpg
 │   ├── src/
 │   │   ├── app/ (layout.tsx, page.tsx)
-│   │   ├── components/ (ChatWindow, MessageBubble, SourceCard, FilterSidebar, ChannelAttributionCard)
+│   │   ├── components/ (ChatWindow, MessageBubble, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, DevTwitterLogo)
 │   │   └── lib/api.ts
 │   ├── package.json
 │   └── Dockerfile
@@ -147,6 +147,7 @@ devtwitter-ai/
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | Abstention threshold for `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | Abstention threshold for Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | Sliding window of server-side `ChatMessage` turns |
+| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | Per-IP daily free chat limit (bypassed by `X-Admin-Key` or user BYOK `X-Gemini-Api-Key`) |
 | `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | Shared `X-Bot-Secret` authorizing Telegram Bot `tg_<chat_id>` sessions |
 | `CHAT_RATE_LIMIT` | `20/minute` | Security | `slowapi` per-IP/session limit on `/api/v1/chat*` |
 | `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | Daily API spend cap for live query/chat traffic |

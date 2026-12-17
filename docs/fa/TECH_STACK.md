@@ -121,7 +121,7 @@ devtwitter-ai/
 │   ├── public/images/devtwitter-logo.jpg
 │   ├── src/
 │   │   ├── app/ (layout.tsx, page.tsx)
-│   │   ├── components/ (ChatWindow, MessageBubble, SourceCard, FilterSidebar, ChannelAttributionCard)
+│   │   ├── components/ (ChatWindow, MessageBubble, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, DevTwitterLogo)
 │   │   └── lib/api.ts
 │   ├── package.json
 │   └── Dockerfile
@@ -157,6 +157,7 @@ devtwitter-ai/
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | آستانهٔ امتناع برای `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | آستانهٔ امتناع برای Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | پنجرهٔ لغزان نوبت‌های `ChatMessage` بارگذاری‌شده از سرور |
+| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | سقف پرسش روزانه رایگان به ازای هر IP (معاف با `X-Admin-Key` یا کلید شخصی `X-Gemini-Api-Key`) |
 | `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | هدر مشترک `X-Bot-Secret` برای احراز هویت نشست‌های `tg_<chat_id>` |
 | `CHAT_RATE_LIMIT` | `20/minute` | Security | محدودیت نرخ `slowapi` روی `/api/v1/chat*` |
 | `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای ترافیک چت زنده |

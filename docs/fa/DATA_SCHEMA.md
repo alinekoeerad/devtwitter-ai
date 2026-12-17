@@ -225,5 +225,6 @@ class EnrichedPost(BaseModel):
 | :--- | :--- | :--- |
 | **`ChatSession`** | `session_id` (PK: `UUIDv4` برای وب، `tg_<chat_id>` محافظت‌شده با `X-Bot-Secret` برای تلگرام)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | جداسازی نشست‌های وب و تلگرام؛ مسدودسازی دسترسی عمومی به شناسه‌های `tg_*` |
 | **`ChatMessage`** | `id` (PK)، `session_id` (FK)، `role` (`user` \| `assistant`)، `content` (متن **پاکسازی‌شده** پس از بررسی ارجاعات)، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ نوبت‌های تاییدشده برای Whitelist در `history_only` و بازنویسی کوئری |
+| **`DailyQuota`** | `quota_key` (PK: هش SHA-256 از IP کلاینت + تاریخ UTC)، `used_count`، `updated_at` | اعمال سقف سهمیهٔ رایگان روزانه (`DEFAULT_DAILY_FREE_QUOTA`) سمت سرور (معاف با `X-Admin-Key` یا کلید شخصی BYOK) |
 
 </div>
