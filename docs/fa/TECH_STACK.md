@@ -24,24 +24,24 @@
 | :--- | :--- | :--- |
 | **Web Framework** | FastAPI + Uvicorn | هستهٔ async-first برای REST و استریم SSE |
 | **Rate Limiting** | `slowapi` | محدودیت نرخ بر اساس IP / Session روی `/api/v1/chat*` (`CHAT_RATE_LIMIT`) |
-| **LLM & Multimodal (آنلاین)** | `google-genai` (`gemini-2.5-flash` / `pro`) + OpenAI-compatible SDK (`openai`) | Gemini Flash پیش‌فرض برای استخراج Multimodal تدریجی؛ پشتیبانی از Groq / OpenRouter `:free` برای چت و مسیریابی و Groq Whisper (`whisper-large-v3-turbo`) برای صوت‌های جدید |
+| **LLM & Multimodal (آنلاین)** | `google-genai` (`gemini-2.5-flash` اصلی + `gemini-3.5-flash-lite` سریع) + OpenAI-compatible SDK (`openai`) | `gemini-3.5-flash-lite` با fallback خودکار `404` و `ThinkingConfig(thinking_budget=0)` روی JSON نسخه ۲.۵؛ پشتیبانی از Groq / OpenRouter `:free` و Groq Whisper (`whisper-large-v3-turbo`) |
 | **Offline GPU Backfill (اختیاری)** | `faster-whisper` (`large-v3-turbo`) + `Qwen2.5-VL-7B-Instruct` (4-bit) + `ffmpeg` | ورکر مستقل GPU در Kaggle/Colab (`scripts/offline_media_worker.py`) با تبادل JSONL از طریق `scripts/media_cache_io.py` |
 | **Embeddings (محلی بدون هزینه)** | `fastembed` (`intfloat/multilingual-e5-large`, 1024-dim) + `Qdrant/bm25` | Dense محلی روی CPU (`passage_embed` / `query_embed`) + Sparse BM25 روی متن نرمال‌سازی‌شدهٔ فارسی (بدون هدر متادیتا) |
 | **Reranking** | Jina (`jina-reranker-v2-base-multilingual`) / Cohere (`rerank-v3.5`) | نسخه‌های ثابت Cross-Encoder با آستانه‌های مجزا (`JINA_MIN_SCORE`, `COHERE_MIN_SCORE`)؛ fallback دودویی `can_answer: bool` با LLM |
 | **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`)، کالکشن `devtwitter_multilingual_e5_large`، شناسه‌های قطعی `uuid5` |
-| **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts` (`is_dirty`)، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage` |
+| **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts` (`is_dirty`)، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage`، `DailyQuota` |
 | **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام همراه با بررسی هاپ ریدایرکت SSRF (`follow_redirects=False`) |
-| **Telegram Bot** | `aiogram` v3.x | بات ناهمگام متصل به FastAPI از طریق HTTP (`BACKEND_API_URL`) با هدر `X-Bot-Secret` |
-| **Testing & Eval** | `pytest`, `pytest-asyncio` | تست‌های واحد خودکار برای نرمال‌ساز فارسی، SSRF، چانکینگ/dirty-flag، `media_cache_io` و ماشین حالت استریم ارجاعات |
+| **Telegram Bot** | `aiogram` v3.x | استریم زنده SSE، HTML و کارت‌های `<blockquote>` در `formatting.py`، منوی `set_my_commands`، `/start` پویا، `/year` چندساله، `/new`، `X-Bot-Secret` |
+| **Testing & CI** | `pytest`, `pytest-asyncio`, GitHub Actions (`.github/workflows/ci.yml`) | **۳۸ تست واحد خودکار** (`persian`, `SSRF`, `chunking`, `media_cache_io`, `citation_stream`, `quota_and_byok`, `bot_formatting`) + CI بیلد Next.js |
 
 ### Frontend Web Application (TypeScript)
 
 | لایه | فناوری | نقش و نکات |
 | :--- | :--- | :--- |
-| **Framework** | Next.js 15 (App Router) + React 19 + TypeScript | رابط وب تایپ‌سیف RTL (`UUIDv4` `session_id`، فیلترهای پویا از `/api/v1/stats`) |
-| **Styling & Icons** | Tailwind CSS + `lucide-react` | طراحی واکنش‌گرا و برچسب‌های وضعیت |
+| **Framework** | Next.js 15 (App Router، پورت داکر `3010:3000`) + React 19 + TypeScript | رابط وب تایپ‌سیف RTL (`UUIDv4` `session_id`، فیلتر چندسالهٔ پویا `FilterBar`، `/api/v1/popular-questions`، BYOK `ApiSettingsModal`) |
+| **Styling & Icons** | Tailwind CSS + `lucide-react` | تم تیره Obsidian Glass و تم روشن Eye-Comfort Warm Stone + برچسب‌های وضعیت |
 | **Markdown & Code** | `react-markdown` + `remark-gfm` + `rehype-highlight` | بلوک‌های `dir="auto"`؛ **مسدودسازی تگ‌های `<img>` راه‌دور دلخواه** (مجاز بودن فقط `https://media.dvtw.ir/` یا غیرفعال‌سازی) |
-| **Typography & Brand** | `Vazirmatn` + `JetBrains Mono` + `devtwitter-logo.jpg` | کارت اختصاصی معرفی `@DevTwitter` در Sidebar/Footer |
+| **Typography & Brand** | `Vazirmatn` + `JetBrains Mono` + `devtwitter-logo.jpg` / `devtwitter-logo-light.jpg` | لوگوی هماهنگ با تم تیره/روشن، favicon مرورگر و کارت معرفی `@DevTwitter` |
 
 > [!WARNING]
 > **انضباط همزمانی و ذخیره‌سازی:**
@@ -62,7 +62,11 @@
 
 ```text
 devtwitter-ai/
+├── .github/workflows/
+│   └── ci.yml                         # Automated pytest + Next.js build CI
 ├── AGENTS.md                          # Concise operational rules for AI coding agents
+├── notebooks/
+│   └── colab_full_backfill.ipynb      # Zero-cost 6-year Colab T4 GPU backfill + Drive checkpoint
 ├── docs/                              # Canonical specifications
 │   ├── PRD.md
 │   ├── DATA_SCHEMA.md
@@ -75,18 +79,19 @@ devtwitter-ai/
 │   └── archive/                       # Original .docx specification files
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                    # FastAPI entrypoint + slowapi middleware
+│   │   ├── main.py                    # FastAPI entrypoint, slowapi & lazy encoder warmup
 │   │   ├── config.py                  # Pydantic Settings (.env loader)
 │   │   ├── utils/
 │   │   │   ├── persian.py             # Canonical Persian normalizer (ZWNJ -> space for BM25)
 │   │   │   ├── security.py            # SSRF redirect-hop guard & safe archive checks
 │   │   │   └── retry.py               # Exponential backoff + jitter for 429/5xx
 │   │   ├── api/
-│   │   │   ├── routes_chat.py         # /chat and /chat/stream (SSE, server-side history)
-│   │   │   ├── routes_posts.py        # /posts/{id} and /stats
+│   │   │   ├── routes_chat.py         # /chat, /chat/stream (SSE), DELETE /sessions/{id}
+│   │   │   ├── routes_posts.py        # /posts/{id}, /stats, /popular-questions
+│   │   │   ├── routes_quota.py        # /quota and /models (dynamic Gemini discovery)
 │   │   │   └── routes_admin.py        # /sync trigger
 │   │   ├── db/
-│   │   │   ├── sqlite.py              # SQLAlchemy models (WAL mode)
+│   │   │   ├── sqlite.py              # SQLAlchemy models (WAL mode + DailyQuotaModel)
 │   │   │   └── qdrant.py              # Qdrant hybrid collection, uuid5 IDs & stale delete
 │   │   ├── ingestion/
 │   │   │   ├── github_sync.py         # Fetches JSON list & diffs new/edited messages
@@ -95,33 +100,38 @@ devtwitter-ai/
 │   │   │   ├── media_extractor.py     # Smart-filtered Vision, Audio/Whisper, Video (ffmpeg), PDF, ZIP
 │   │   │   └── pipeline.py            # Orchestrates extraction -> SQLite -> Chunking -> Qdrant
 │   │   ├── rag/
+│   │   │   ├── llm_client.py          # Provider-agnostic LLM + BYOK ContextVar + 404 fallback
 │   │   │   ├── query_analyzer.py      # Single-call intent routing, rewrite, filters & FA/EN
-│   │   │   ├── retriever.py           # Local query_embed + RRF + Pinned Reranker + Gate before boost
+│   │   │   ├── retriever.py           # Concurrent E5+BM25 + RRF + Reranker + Gate before boost
 │   │   │   └── generator.py           # Grounded prompt, streaming citation state machine & SSE
 │   │   └── bot/
-│   │       ├── bot.py                 # aiogram v3 Telegram bot runner
-│   │       └── handlers.py            # /start, /about, /year, Q&A (X-Bot-Secret), inline buttons
+│   │       ├── bot.py                 # aiogram v3 runner + set_my_commands menu
+│   │       ├── formatting.py          # Markdown -> Telegram HTML, <blockquote> tables & stats
+│   │       └── handlers.py            # /start, /new, /year (multi), /stats, /about, SSE stream
 │   ├── tests/
 │   │   ├── test_persian.py            # ZWNJ, digits & English identifier unit tests
 │   │   ├── test_security.py           # SSRF redirect-hop & archive safety unit tests
 │   │   ├── test_chunking.py           # is_dirty, uuid5 & stale cleanup unit tests
 │   │   ├── test_media_cache_io.py     # Offline media manifest export & cache import tests
-│   │   └── test_citation_stream.py    # Streaming citation state machine unit tests
+│   │   ├── test_citation_stream.py    # Streaming citation state machine unit tests
+│   │   ├── test_quota_and_byok.py     # Daily quota, BYOK model validation & session delete tests
+│   │   └── test_bot_formatting.py     # Telegram HTML, blockquote tables & popular questions tests
 │   ├── eval/
 │   │   ├── golden_dev.json            # ~25 dev questions for threshold & prompt tuning
 │   │   ├── golden_test.json           # ~25-35 held-out questions (ZWNJ & bilingual pairs)
 │   │   └── run_eval.py                # Recall@5, MRR@5, Faithfulness & CI evaluator
 │   ├── scripts/
 │   │   ├── run_sync.py                # CLI sync (--dry-run inventory, --tiers, --limit)
+│   │   ├── restore_from_colab.py      # Restores SQLite DB + Qdrant snapshot from Colab bundle
 │   │   ├── media_cache_io.py          # --export-pending / --import-cache JSONL bridge
 │   │   └── offline_media_worker.py    # Standalone Kaggle/Colab GPU media worker
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
-│   ├── public/images/devtwitter-logo.jpg
+│   ├── public/images/ (devtwitter-logo.jpg, devtwitter-logo-light.jpg)
 │   ├── src/
-│   │   ├── app/ (layout.tsx, page.tsx)
-│   │   ├── components/ (ChatWindow, MessageBubble, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, DevTwitterLogo)
+│   │   ├── app/ (layout.tsx, globals.css, page.tsx)
+│   │   ├── components/ (ChatWindow, MessageBubble, FilterBar, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, ChannelAttributionCard, DevTwitterLogo)
 │   │   └── lib/api.ts
 │   ├── package.json
 │   └── Dockerfile
@@ -158,6 +168,10 @@ devtwitter-ai/
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | آستانهٔ امتناع برای Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | پنجرهٔ لغزان نوبت‌های `ChatMessage` بارگذاری‌شده از سرور |
 | `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | سقف پرسش روزانه رایگان به ازای هر IP (معاف با `X-Admin-Key` یا کلید شخصی `X-Gemini-Api-Key`) |
+| `FAST_LLM_MODEL` | `gemini-3.5-flash-lite` | LLM | مدل سریع مسیریابی و JSON (با fallback خودکار روی `PRIMARY_LLM_MODEL` در خطای `404`) |
+| `FASTEMBED_HOST_CACHE` | `./data/fastembed_cache` | Embeddings | مسیر کش لینوکسی ONNX روی میزبان برای Docker |
+| `TELEGRAM_ADMIN_IDS` | — | Telegram | شناسه‌های عددی تلگرام ادمین‌های مجاز برای `/sync` |
+| `ALLOWED_ORIGINS` | `http://localhost:3010,...` | Security | دامنه‌های مجاز CORS برای FastAPI |
 | `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | هدر مشترک `X-Bot-Secret` برای احراز هویت نشست‌های `tg_<chat_id>` |
 | `CHAT_RATE_LIMIT` | `20/minute` | Security | محدودیت نرخ `slowapi` روی `/api/v1/chat*` |
 | `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | سقف هزینهٔ روزانهٔ API برای ترافیک چت زنده |
@@ -175,7 +189,7 @@ devtwitter-ai/
 LLM_PROVIDER=gemini                # "gemini" or "openai_compat"
 GEMINI_API_KEY=your_gemini_api_key
 PRIMARY_LLM_MODEL=gemini-2.5-flash
-FAST_LLM_MODEL=gemini-2.5-flash
+FAST_LLM_MODEL=gemini-3.5-flash-lite
 
 # Optional OpenAI-Compatible Free-Tier Provider (Groq, OpenRouter :free)
 OPENAI_COMPAT_BASE_URL=
@@ -216,9 +230,12 @@ BOT_INTERNAL_SECRET=change_me_bot_secret
 CHAT_RATE_LIMIT=20/minute
 MAX_HISTORY_TURNS=8
 
-# Telegram Bot
+# Telegram Bot & CORS
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token
 ENABLE_TELEGRAM_BOT=true
+TELEGRAM_ADMIN_IDS=
+ALLOWED_ORIGINS=http://localhost:3010,http://127.0.0.1:3010,http://localhost:3000
+FASTEMBED_HOST_CACHE=./data/fastembed_cache
 
 # RAG Tuning
 REACTION_BOOST_WEIGHT=0.05

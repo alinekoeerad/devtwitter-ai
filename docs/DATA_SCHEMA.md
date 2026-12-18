@@ -53,8 +53,9 @@ flowchart LR
 
 ---
 
-## 3. Offline GPU Backfill Workflow (`media_cache_io.py`)
-To backfill years of historical images/audio/video without exhausting free-tier API quotas:
+## 3. Offline GPU & Full-Archive Colab Backfill (`media_cache_io.py` & `colab_full_backfill.ipynb`)
+To backfill the full archive without exhausting free-tier API quotas:
+0. **Zero-Cost Full 6-Year Text/Web Backfill (`notebooks/colab_full_backfill.ipynb`):** Runs `--tiers text,web` year-by-year (`2020–2025`, **10,050 posts** & **4,298 web articles** -> **14,040 Qdrant points**) on Colab T4 GPU (`fastembed-gpu`) with per-year Google Drive auto-checkpointing and resume, then restores locally via `backend/scripts/restore_from_colab.py`.
 1. **Export Pending Manifest:** `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` exports uncached historical media items from SQLite (respecting smart pre-filters). Each JSONL line contains:
    ```json
    {"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}

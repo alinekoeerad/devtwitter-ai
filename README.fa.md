@@ -32,9 +32,9 @@
 | :--- | :--- |
 | **Embedding محلی بدون هزینه** | محاسبهٔ بردارهای Dense روی CPU با `fastembed` (`intfloat/multilingual-e5-large` با `passage_embed` / `query_embed`) در کنار Sparse `Qdrant/bm25` — بدون هزینهٔ API یا محدودیت TPM. |
 | **فیلتر هوشمند مدیا و Offline GPU** | رد کردن GIFها و استیکرها، اولویت OCR برای کپشن‌های کوتاه، استخراج صوت + فریم‌های ویدیو با `ffmpeg` و اتصال به GPUهای رایگان Kaggle/Colab (`faster-whisper` + `Qwen2.5-VL-7B`) از طریق `media_cache_io.py`. |
-| **Hybrid Search و Intent Routing** | LLM مستقل از ارائه‌دهنده (`google-genai` یا Groq/OpenRouter `:free`) برای مسیریابی تک‌فراخوانی `retrieve` \| `history_only` \| `chitchat`، ادغام RRF و Reranking کالیبره‌شده. |
-| **Reply Thread و نشست‌های سمت سرور** | اتصال دوطرفهٔ `reply_to_message_id` و `child_reply_ids` / `is_dirty`؛ نگهداری تاریخچه صرفاً سمت سرور (`UUIDv4` برای وب، `X-Bot-Secret` برای تلگرام) با محدودیت نرخ `slowapi`. |
-| **استریم تاییدشده و رابط دوکاناله** | ماشین حالت استریم ارجاعات از نشت `[Post #ID]` جعلی جلوگیری می‌کند؛ شامل وب‌اپلیکیشن Next.js 15 RTL (فیلتر پویا و مسدودسازی `<img>`) و Telegram Bot (`aiogram` v3). |
+| **Hybrid Search و Intent Routing** | LLM مستقل از ارائه‌دهنده (`gemini-2.5-flash` + `gemini-3.5-flash-lite` با fallback خودکار `404`، یا Groq/OpenRouter `:free`) برای مسیریابی تک‌فراخوانی `retrieve` \| `history_only` \| `chitchat`، انکود هم‌زمان Dense+BM25، ادغام RRF و Reranking کالیبره‌شده. |
+| **Reply Thread، سهمیه و نشست‌های سرور** | اتصال دوطرفهٔ `reply_to_message_id` و `child_reply_ids` / `is_dirty`؛ نگهداری تاریخچه صرفاً سمت سرور (`UUIDv4` برای وب، `X-Bot-Secret` برای تلگرام) با محدودیت نرخ `slowapi`، سهمیهٔ روزانهٔ IP (`DailyQuotaModel`) و کلید موقت BYOK (`X-Gemini-Api-Key`). |
+| **استریم تاییدشده و رابط دوکاناله** | ماشین حالت استریم ارجاعات از نشت `[Post #ID]` جعلی جلوگیری می‌کند؛ شامل وب‌اپلیکیشن Next.js 15 RTL (پورت `3010:3000`، لوگوی هماهنگ با تم تیره/روشن، فیلتر چندسالهٔ پویا `FilterBar`، پرتکرارترین پرسش‌ها و مسدودسازی `<img>`) و Telegram Bot (`aiogram` v3 با استریم SSE، جدول‌های `<blockquote>`، `/start` پویا، `/year` چندساله و `/new`). |
 
 ---
 
@@ -54,13 +54,21 @@ flowchart LR
     GH["GitHub JSON, Media CDN & Offline GPU"]:::src --> ING["Smart Extractors + SSRF Guard + Local E5/BM25"]:::proc
     ING --> CACHE["SQLite (WAL) + Qdrant Server (devtwitter_multilingual_e5_large)"]:::store
     CACHE --> RAG["Intent Router + Hybrid RRF + Rerank Gate + Citation Stream Guard"]:::proc
-    RAG --> WEB["Next.js 15 RTL Web UI (UUIDv4)"]:::ui
-    RAG --> BOT["Telegram Bot (aiogram v3 + X-Bot-Secret)"]:::ui
+    RAG --> WEB["Next.js 15 RTL Web UI (Port 3010, UUIDv4, BYOK)"]:::ui
+    RAG --> BOT["Telegram Bot (aiogram v3 + SSE + X-Bot-Secret)"]:::ui
 ```
 
 </div>
 
 <div dir="rtl">
+
+---
+
+## راه‌اندازی سریع و Backfill کامل آرشیو
+
+- **Docker Compose (۴ سرویس):** با اجرای `docker compose up -d --build` وب‌اپ روی `http://localhost:3010`، API روی `http://localhost:8000`، سرور Qdrant روی `127.0.0.1:6333` و Telegram Bot به‌صورت خودکار بالا می‌آیند.
+- **Backfill رایگان ۶ ساله (`2020–2025`):** نوت‌بوک `notebooks/colab_full_backfill.ipynb` را روی GPU رایگان Colab T4 (با ذخیرهٔ خودکار checkpoint سال‌به‌سال روی Google Drive) اجرا کنید و با دستور `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` دیتابیس کامل (`۱۰٬۰۵۰` پست، `۴٬۲۹۸` کش وب و `۱۴٬۰۴۰` نقطه در Qdrant) را بازیابی نمایید.
+- **تست‌ها و CI:** شامل **۳۸ تست واحد `pytest`** و بیلد Next.js از طریق `.github/workflows/ci.yml`.
 
 ---
 

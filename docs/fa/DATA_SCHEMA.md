@@ -63,9 +63,10 @@ flowchart LR
 
 ---
 
-## ۳. فرآیند Offline GPU Backfill (`media_cache_io.py`)
-برای پردازش سال‌ها تصویر/صوت/ویدیوی تاریخی بدون تمام شدن سهمیهٔ رایگان APIها:
-1. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` موارد مدیای کش‌نشده را (با اعمال پیش‌فیلترهای هوشمند) از SQLite خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
+## ۳. فرآیند Offline GPU و Backfill کامل Colab (`media_cache_io.py` و `colab_full_backfill.ipynb`)
+برای پردازش آرشیو کامل بدون تمام شدن سهمیهٔ رایگان APIها:
+۰. **Backfill کامل ۶ ساله متن/وب بدون هزینه (`notebooks/colab_full_backfill.ipynb`):** اجرای `--tiers text,web` به‌صورت سال‌به‌سال (`2020–2025`، **۱۰٬۰۵۰ پست** و **۴٬۲۹۸ مقالهٔ وب** -> **۱۴٬۰۴۰ نقطه در Qdrant**) روی GPU رایگان Colab T4 (`fastembed-gpu`) با ذخیرهٔ خودکار checkpoint روی Google Drive و بازیابی محلی از طریق `backend/scripts/restore_from_colab.py`.
+۱. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` موارد مدیای کش‌نشده را (با اعمال پیش‌فیلترهای هوشمند) از SQLite خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
 
 </div>
 

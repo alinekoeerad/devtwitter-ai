@@ -30,9 +30,9 @@
 | :--- | :--- |
 | **Zero-Cost Local Embeddings** | Computes Dense vectors locally on CPU via `fastembed` (`intfloat/multilingual-e5-large`, `passage_embed` / `query_embed`) alongside `Qdrant/bm25` sparse vectors—zero embedding API cost or TPM limits. |
 | **Smart Media & Offline GPU Backfill** | Skips GIFs/stickers by default, prioritizes short-caption OCR, extracts video via `ffmpeg` audio + keyframes, and bridges free Kaggle/Colab GPUs (`faster-whisper` + `Qwen2.5-VL-7B`) via `media_cache_io.py`. |
-| **Bilingual Hybrid Search & Intent Routing** | Single-call provider-agnostic LLM (`google-genai` or Groq/OpenRouter `:free`) for `retrieve` \| `history_only` \| `chitchat` routing, RRF fusion, and calibrated Cross-Encoder Reranking. |
-| **Reply Threads & Server Sessions** | Links `reply_to_message_id` and `child_reply_ids` / `is_dirty` bidirectionally; persists multi-turn sessions strictly server-side (`UUIDv4` for Web, `X-Bot-Secret` for Telegram) with `slowapi` rate limiting. |
-| **Verified Streaming & Dual-Channel UI** | Streaming Citation State Machine prevents unverified `[Post #ID]` leaks; serves a Next.js 15 Persian RTL Web App (dynamic stats filters + `<img>` guard) and an `aiogram` v3 Telegram Bot. |
+| **Bilingual Hybrid Search & Intent Routing** | Single-call provider-agnostic LLM (`gemini-2.5-flash` + `gemini-3.5-flash-lite` with `404` fallback, or Groq/OpenRouter `:free`) for `retrieve` \| `history_only` \| `chitchat` routing, concurrent Dense+BM25 encoding, RRF fusion, and calibrated Cross-Encoder Reranking. |
+| **Reply Threads, Quota & Server Sessions** | Links `reply_to_message_id` and `child_reply_ids` / `is_dirty` bidirectionally; persists multi-turn sessions strictly server-side (`UUIDv4` for Web, `X-Bot-Secret` for Telegram) with `slowapi` rate limiting, per-IP daily quota (`DailyQuotaModel`), and transient BYOK (`X-Gemini-Api-Key`). |
+| **Verified Streaming & Dual-Channel UI** | Streaming Citation State Machine prevents unverified `[Post #ID]` leaks; serves a Next.js 15 Persian RTL Web App (port `3010:3000`, theme-matched Dark/Light logos, dynamic multi-year `FilterBar`, live popular questions, `<img>` guard) and an `aiogram` v3 Telegram Bot (live SSE streaming, HTML `<blockquote>` tables, dynamic `/start` popular questions, multi-year `/year`, `/new`). |
 
 ---
 
@@ -48,9 +48,17 @@ flowchart LR
     GH["GitHub JSON, Media CDN & Offline GPU"]:::src --> ING["Smart Extractors + SSRF Guard + Local E5/BM25"]:::proc
     ING --> CACHE["SQLite (WAL) + Qdrant Server (devtwitter_multilingual_e5_large)"]:::store
     CACHE --> RAG["Intent Router + Hybrid RRF + Rerank Gate + Citation Stream Guard"]:::proc
-    RAG --> WEB["Next.js 15 RTL Web UI (UUIDv4)"]:::ui
-    RAG --> BOT["Telegram Bot (aiogram v3 + X-Bot-Secret)"]:::ui
+    RAG --> WEB["Next.js 15 RTL Web UI (Port 3010, UUIDv4, BYOK)"]:::ui
+    RAG --> BOT["Telegram Bot (aiogram v3 + SSE + X-Bot-Secret)"]:::ui
 ```
+
+---
+
+## Quick Start & Full Archive Backfill
+
+- **Docker Compose (4 services):** `docker compose up -d --build` (Web UI on `http://localhost:3010`, FastAPI on `http://localhost:8000`, Qdrant on `127.0.0.1:6333`, Telegram Bot polling).
+- **Zero-Cost Full 6-Year Backfill (`2020–2025`):** Run `notebooks/colab_full_backfill.ipynb` on Google Colab T4 GPU (with per-year Google Drive auto-checkpointing), then restore locally in seconds via `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` (`10,050` posts, `4,298` cached web extractions, `14,040` Qdrant points).
+- **Tests & CI:** `38` `pytest` unit tests + Next.js production build verified via `.github/workflows/ci.yml`.
 
 ---
 

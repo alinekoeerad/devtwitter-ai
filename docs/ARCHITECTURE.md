@@ -177,13 +177,15 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | Request / Response Summary |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*`; optional `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | Body: `{ query, session_id, filters? }` -> `{ answer, sources[], quota, query_metadata }` (history & quota enforced server-side) |
-| `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Verified SSE token stream + final `sources` & `quota` event |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*`; optional `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | Body: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ answer, sources[], quota, query_metadata }` (history & quota enforced server-side) |
+| `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Verified SSE token stream + final `sources`, `quota`, & `query_metadata` event |
 | `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details + `replies` for Post Inspector Drawer |
+| `GET` | `/api/v1/popular-questions` | Public | Query `?limit=3` -> Returns live Top-N most-asked real user questions from SQLite `ChatMessageModel` |
 | `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key` | Returns server-side daily free quota status, reset countdown, or `owner`/`byok` bypass status |
 | `GET` | `/api/v1/models` | Optional `X-Gemini-Api-Key` | Dynamically lists available `generateContent` Gemini models (1h cached) and validates user BYOK keys |
+| `DELETE` | `/api/v1/sessions/{session_id}` | `X-Bot-Secret` required for `tg_*` | Deletes server-side `ChatSession` and its `ChatMessage` history |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | Triggers incremental GitHub sync & indexing |
-| `GET` | `/api/v1/stats` | Public | Indexed post counts per year (used by dynamic UI filters), media breakdown, last sync |
+| `GET` | `/api/v1/stats` | Public | Indexed post counts per year (used by dynamic UI/Bot filters), `content_types` breakdown, last sync |
 | `GET` | `/health` | Public | Liveness/readiness check for Qdrant Server & SQLite |
 
 ---

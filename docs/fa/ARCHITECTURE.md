@@ -201,13 +201,15 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | خلاصهٔ درخواست و پاسخ |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`)؛ `X-Bot-Secret` برای `tg_*`؛ هدرهای اختیاری `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | بدنه: `{ query, session_id, filters? }` -> `{ answer, sources[], quota, query_metadata }` (تاریخچه و سهمیه از سرور) |
-| `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> استریم توکن‌های SSE تاییدشده + رویداد نهایی `sources` و `quota` |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`)؛ `X-Bot-Secret` برای `tg_*`؛ هدرهای اختیاری `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | بدنه: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ answer, sources[], quota, query_metadata }` (تاریخچه و سهمیه از سرور) |
+| `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> استریم توکن‌های SSE تاییدشده + رویداد نهایی `sources`، `quota` و `query_metadata` |
 | `GET` | `/api/v1/posts/{message_id}` | Public | دریافت جزئیات کامل `EnrichedPost` به همراه `replies` برای پنل بازرسی پست |
+| `GET` | `/api/v1/popular-questions` | Public | پارامتر `?limit=3` -> دریافت ۳ پرسش پرتکرار واقعی کاربران از `ChatMessageModel` در SQLite |
 | `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key` | وضعیت سهمیهٔ رایگان روزانه سمت سرور، زمان بازنشانی یا وضعیت `owner`/`byok` |
 | `GET` | `/api/v1/models` | اختیاری `X-Gemini-Api-Key` | دریافت پویای مدل‌های `generateContent` جمینای (کش ۱ ساعته) و اعتبارسنجی کلید شخصی |
+| `DELETE` | `/api/v1/sessions/{session_id}` | برای `tg_*` نیازمند `X-Bot-Secret` | حذف نشست `ChatSession` و تاریخچهٔ `ChatMessage` سمت سرور |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | اجرای همگام‌سازی تدریجی با مخزن GitHub |
-| `GET` | `/api/v1/stats` | Public | آمار پست‌های ایندکس‌شده به تفکیک سال (برای فیلترهای پویای UI)، نوع مدیا و آخرین Sync |
+| `GET` | `/api/v1/stats` | Public | آمار پست‌های ایندکس‌شده به تفکیک سال (برای فیلترهای پویای UI/Bot)، `content_types` و آخرین Sync |
 | `GET` | `/health` | Public | بررسی سلامت اتصال به Qdrant Server و SQLite |
 
 ---

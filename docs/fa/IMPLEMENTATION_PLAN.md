@@ -85,7 +85,7 @@ flowchart LR
 - [ ] پیاده‌سازی `backend/scripts/media_cache_io.py` (`--export-pending media_manifest.jsonl`، `--import-cache media_cache.jsonl` با علامت‌گذاری `is_dirty=True` روی پست‌های متاثر) و `backend/scripts/offline_media_worker.py` (اسکریپت مستقل GPU در Kaggle/Colab با `faster-whisper` `large-v3-turbo` + `Qwen2.5-VL-7B-Instruct` 4-bit).
 - [ ] یکپارچه‌سازی Extractorها در `backend/app/ingestion/pipeline.py` با سلسله‌مراتب **Post-to-Chunk Hierarchy** و رعایت سقف `MAX_DAILY_INGESTION_COST_USD`.
 - [ ] افزودن تست‌های واحد `pytest` در `backend/tests/test_security.py` (مسدودسازی هاپ‌های ریدایرکت SSRF، رد کردن پروتکل‌های غیر `http`/`https` و رد کردن Zip Bomb / Path Traversal) و `backend/tests/test_media_cache_io.py` (خروجی manifest، import تکراری/Idempotent کش و انتشار `is_dirty=True`).
-- [ ] **Corpus Backfill:** اجرای `python -m scripts.run_sync --years 2025 --tiers text,web` (یک سال کامل با هزینهٔ Embedding صفر) به همراه دادهٔ `image` نمونه‌گیری‌شده یا importشده از GPU آفلاین (`--tiers text,web,image` یا `media_cache_io.py --import-cache` + `run_sync.py`) پیش از ارزیابی فاز ۳.
+- [x] **Corpus Backfill:** نوت‌بوک `notebooks/colab_full_backfill.ipynb` (اجرای رایگان ۶ سال `2020–2025` روی GPU رایگان Colab T4 با checkpoint خودکار روی Google Drive) + اسکریپت `backend/scripts/restore_from_colab.py` پیاده‌سازی و **۱۰٬۰۵۰ پست**، **۴٬۲۹۸ کش وب** و **۱۴٬۰۴۰ نقطهٔ هیبریدی Qdrant** (`devtwitter_multilingual_e5_large`) بازیابی شدند. پردازش آفلاین تصویر/ویدیو با `media_cache_io.py` + `offline_media_worker.py` اختیاری است.
 
 > [!TIP]
 > **Verification Checkpoint فاز ۲:** اجرای `pytest backend/tests/test_security.py backend/tests/test_media_cache_io.py`؛ تست Ingestion روی ۲۰ پیام متنوع؛ تایید حذف GIF/Sticker توسط فیلتر هوشمند، پر شدن تمیز `MediaCache`/`UrlCache`، عدم کرش روی لینک‌های خراب/403 و تکمیل Corpus Backfill یک‌سالهٔ `text,web` + نمونه/GPU `image`.
@@ -95,13 +95,10 @@ flowchart LR
 ## فاز ۳: موتور اصلی RAG، اندپوینت‌های FastAPI و هارنس ارزیابی
 **هدف:** ساخت مدیریت نشست سمت سرور، فراخوانی LLM مستقل از ارائه‌دهنده، Intent Routing، بازیابی هیبریدی با `query_embed` محلی، Reranking کالیبره‌شده، محافظت استریم ارجاعات و ارزیابی خودکار.
 
-- [ ] پیاده‌سازی تاریخچهٔ سمت سرور `ChatSession` / `ChatMessage` (`MAX_HISTORY_TURNS=8`) در `routes_chat.py` (حذف `chat_history` از بدنهٔ درخواست؛ اجباری شدن `UUIDv4` در وب و `X-Bot-Secret` برای `tg_<chat_id>`؛ افزودن `slowapi` با `CHAT_RATE_LIMIT` و سقف `MAX_DAILY_CHAT_COST_USD`).
-- [ ] پیاده‌سازی کلاینت LLM مستقل از ارائه‌دهنده (Provider-Agnostic) با پشتیبانی از `google-genai` (Gemini Flash) و APIهای رایگان سازگار با OpenAI (Groq، OpenRouter `:free`) از طریق `.env`.
-- [ ] پیاده‌سازی `backend/app/rag/query_analyzer.py` (یک فراخوانی ساختاریافتهٔ LLM برای تولید `intent` (`retrieve` | `history_only` | `chitchat`؛ پیش‌فرض `retrieve` در موارد مبهم)، بازنویسی مستقل، فیلترهای سال/محتوا و معادل‌های FA/EN).
-- [ ] پیاده‌سازی `backend/app/rag/retriever.py` (استفاده از `fastembed` `query_embed` محلی + جستجوی Hybrid RRF در Qdrant -> Reranker نسخه‌ثابت‌شده `jina-reranker-v2-base-multilingual` / `rerank-v3.5` / `can_answer: bool` با LLM -> **گیت امتناع پیش از** بوست `log1p`/صدک `reaction_score` -> Deduplication در سطح پست).
-- [ ] پیاده‌سازی `backend/app/rag/generator.py` (پرامپت مستند فارسی همراه با تاریخ پست‌ها برای آگاهی زمانی، تگ‌های Indirect Prompt Injection، پرهیز از تکرار کلیشه‌ای معرفی کانال در هر پیام و **ماشین حالت استریم ارجاعات** که فقط روی `[` + پیشوند `Post #` بافر می‌کند تا `arr[0]` تاخیر نخورد، با Whitelist شامل `cited_post_ids` نوبت‌های قبل در `history_only` اعتبارسنجی می‌کند و متن پاکسازی‌شده را در `ChatMessage` ذخیره می‌نماید).
-- [ ] پیاده‌سازی مسیرهای FastAPI (`routes_chat.py`, `routes_posts.py`, `routes_admin.py`, `/health`) همراه با استریم SSE (`/api/v1/chat/stream`) و ثبت TTFT و تاخیر مراحل.
-- [ ] افزودن تست‌های واحد `pytest` در `backend/tests/test_citation_stream.py` برای اثبات `Citation ID Validity == 1.00`، نبود تاخیر روی `arr[0]`، Whitelist در `history_only` و ذخیره‌سازی متن پاکسازی‌شده در DB.
+- [x] پیاده‌سازی تاریخچهٔ سمت سرور `ChatSession` / `ChatMessage` (`MAX_HISTORY_TURNS=8`)، سهمیهٔ روزانه `DailyQuotaModel` (`DEFAULT_DAILY_FREE_QUOTA=20`)، کلید شخصی موقت BYOK (`X-Gemini-Api-Key`, `X-Gemini-Model`)، اندپوینت‌های `GET /api/v1/quota`، `GET /api/v1/models`، `GET /api/v1/popular-questions`، `DELETE /api/v1/sessions/{session_id}` و محدودیت نرخ `slowapi` در `routes_chat.py` / `routes_quota.py` / `routes_posts.py`.
+- [x] پیاده‌سازی `LLMClient` مستقل از ارائه‌دهنده (`gemini-2.5-flash` + `gemini-3.5-flash-lite` با fallback `404` و `ThinkingConfig(thinking_budget=0)` روی JSON نسخه ۲.۵ و پشتیبانی از Groq/OpenRouter).
+- [x] پیاده‌سازی `query_analyzer.py` (مسیریابی `intent`، بازنویسی، فیلترهای `years: list[int]` / `content_types`، معادل‌های FA/EN)، `retriever.py` (انکود هم‌زمان E5+BM25، فیلتر چندساله `MatchAny` در Qdrant، گیت امتناع پیش از `log1p`) و `generator.py` (ماشین حالت استریم ارجاعات با حفظ `prior_cited` در تمام نوبت‌های غیرِ `chitchat`).
+- [x] افزودن تست‌های واحد `pytest` (`test_citation_stream.py`، `test_quota_and_byok.py`، `test_bot_formatting.py` — در مجموع **۳۸ تست پاس‌شده**).
 - [ ] ساخت `backend/eval/golden_dev.json` (~۲۵ سؤال برای تنظیم آستانه‌ها)، `backend/eval/golden_test.json` (~۲۵ تا ۳۵ سؤال نگهداشته‌شده شامل حالت‌های ZWNJ مثل `می‌خواهم/میخواهم` و جفت‌های دوزبانه مثل `داکر/Docker`) و `backend/eval/run_eval.py` (گزارش `Recall@5`، `MRR@5`، `Faithfulness` با LLM-as-a-Judge، `Abstention Accuracy` و **بازهٔ اطمینان ۹۵٪**).
 
 > [!TIP]
@@ -112,11 +109,10 @@ flowchart LR
 ## فاز ۴: وب‌اپلیکیشن Next.js (رابط RTL) — *قابل اجرا به صورت موازی با فاز ۵*
 **هدف:** ساخت رابط کاربری وب فارسی، واکنش‌گرا، دارای بخش اختصاصی معرفی DevTwitter و محافظت Markdown.
 
-- [ ] مقداردهی اولیهٔ Next.js 15 + TypeScript + Tailwind CSS در `frontend/` با فونت `Vazirmatn` و چیدمان RTL (`<html lang="fa" dir="rtl">`).
-- [ ] کپی [`docs/assets/devtwitter-logo.jpg`](../assets/devtwitter-logo.jpg) به `frontend/public/images/devtwitter-logo.jpg` و ساخت کامپوننت `ChannelAttributionCard.tsx` (در Sidebar/Footer) برای معرفی `@DevTwitter` و `DevTwitter/devtwitter-data`.
-- [ ] ساخت `ChatWindow.tsx` و `MessageBubble.tsx` با تولید/نگهداری `session_id` از نوع `UUIDv4` (بدون ارسال `chat_history` در بدنهٔ درخواست)، مصرف استریم SSE، رندر کدهای `dir="auto"` و **مسدودسازی تگ‌های `<img>` راه‌دور دلخواه** در `react-markdown` (مجاز بودن فقط `https://media.dvtw.ir/` یا غیرفعال‌سازی کامل).
-- [ ] ساخت `SourceCard.tsx` برای نمایش متادیتای پست تلگرام، برچسب‌ها (`متن`, `تصویر`, `لینک وب`, `فایل`, `صوت/ویدیو`)، پیش‌نمایش کانتکست استخراج‌شده و لینک‌های خارجی.
-- [ ] ساخت `FilterSidebar.tsx` با پر کردن پویای فیلترهای سال از `GET /api/v1/stats` (بدون لیست سال‌های هاردکدشده) در کنار فیلتر نوع محتوا و آمار آرشیو.
+- [x] مقداردهی اولیهٔ Next.js 15 + TypeScript + Tailwind CSS در `frontend/` (پورت `3010:3000`) با فونت `Vazirmatn`، تم تیره Obsidian Glass و تم روشن Eye-Comfort Warm Stone (`globals.css`) و چیدمان RTL (`<html lang="fa" dir="rtl">`).
+- [x] قرار دادن لوگوی هماهنگ با تم تیره/روشن (`devtwitter-logo.jpg` و `devtwitter-logo-light.jpg`) در `DevTwitterLogo.tsx` و favicon مرورگر (`layout.tsx`)، به همراه `ChannelAttributionCard.tsx` و معرفی `@DevTwitter` در سایدبار.
+- [x] پیاده‌سازی `ChatWindow.tsx` و `MessageBubble.tsx` (نشست `UUIDv4`، استریم SSE، ویرایش/تولید مجدد/تلاش مجدد، نمایش `TTFT`، خروجی MD، ۳ سؤال پرتکرار زنده از `/api/v1/popular-questions` و مسدودسازی `<img>` راه‌دور).
+- [x] پیاده‌سازی `FilterBar.tsx` (پنل شیشه‌ای مینیمال و پویا با فیلتر چندساله `years` + `content_types` از `GET /api/v1/stats`)، `FilterSidebar.tsx` (Pin/Rename/Delete/Search)، `PostInspectorDrawer.tsx` و `ApiSettingsModal.tsx` (BYOK + Owner + `/api/v1/models`).
 
 > [!TIP]
 > **Verification Checkpoint فاز ۴:** اجرای هم‌زمان Backend و Frontend به صورت محلی و بررسی کامل استریم چت، مکالمات چندمرحله‌ای سمت سرور، فیلترهای پویای سال، مسدودسازی `<img>` راه‌دور، لینک منابع و کارت معرفی DevTwitter.
@@ -126,10 +122,10 @@ flowchart LR
 ## فاز ۵: اتصال Telegram Bot و استقرار کامل Docker — *قابل اجرا به صورت موازی با فاز ۴*
 **هدف:** اتصال بات تلگرام از طریق HTTP API احراز هویت‌شده و تکمیل `docker-compose.yml` برای تمام سرویس‌ها.
 
-- [ ] پیاده‌سازی `backend/app/bot/bot.py` و `handlers.py` با `aiogram` v3:
-  - دستورهای `/start`، `/about` (معرفی `@DevTwitter` و `DevTwitter/devtwitter-data`)، `/help`، `/year <YYYY>`، `/stats` و دستور ادمین `/sync`.
-  - پرسش‌وپاسخ مستقیم با فراخوانی HTTP به FastAPI (`BACKEND_API_URL`) همراه با هدر `X-Bot-Secret` (`BOT_INTERNAL_SECRET`) و `session_id="tg_<chat_id>"`، قالب‌بندی تمیز (بدون تکرار کلیشهٔ منبع در هر پاسخ) و دکمه‌های Inline Keyboard (`پست #8250 در کانال`).
-- [ ] توسعهٔ `docker-compose.yml` (ساخته‌شده در فاز ۱) با افزودن سرویس‌های `backend`، `bot` و `frontend` در کنار `qdrant`، ساخت `backend/Dockerfile` و `frontend/Dockerfile` و به‌روزرسانی `README.md`.
+- [x] پیاده‌سازی `backend/app/bot/bot.py`، `formatting.py` و `handlers.py` با `aiogram` v3:
+  - ثبت خودکار منوی دستورات (`set_my_commands`): `/start`، `/new`، `/year`، `/stats`، `/help`، `/about` و دستور ادمین `/sync` (`TELEGRAM_ADMIN_IDS` + `ADMIN_API_KEY`).
+  - استریم زنده SSE (`/api/v1/chat/stream`)، تبدیل Markdown به Telegram HTML (کارت‌های `<blockquote>` برای جداول و لینک کلیک‌پذیر `[Post #ID]`)، ۳ سؤال پرتکرار پویا در `/start`، منوی شیشه‌ای چندساله `/year` و دکمه‌های ۲ ستونه منابع.
+- [x] توسعهٔ `docker-compose.yml` (۴ سرویس: `qdrant`, `backend`, `bot`, `frontend` روی `3010:3000`)، ساخت `backend/Dockerfile` و `frontend/Dockerfile` (`node:22-slim`)، افزودن `.github/workflows/ci.yml` و به‌روزرسانی `README.md` / `README.fa.md`.
 
 > [!TIP]
 > **Verification Checkpoint فاز ۵:** اجرای کل استک با `docker-compose up --build` و اطمینان از کارکرد هم‌زمان Web UI و Telegram Bot روی Qdrant Server و SQLite (WAL) بدون هیچ خطای قفل شدن دیتابیس و تایید ایزوله‌سازی نشست‌های `tg_*`.
