@@ -1,5 +1,11 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(
+  /\/+$/,
+  ""
+);
+
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/+$/, "");
 
 export interface SourceItem {
   message_id: number;

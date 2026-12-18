@@ -431,7 +431,14 @@ async def chat_stream(
                 user_msg = f"خطا در تولید پاسخ: {type(exc).__name__}"
             yield f"event: error\ndata: {json.dumps({'message': user_msg}, ensure_ascii=False)}\n\n"
 
-    return StreamingResponse(_sse_events(), media_type="text/event-stream")
+    return StreamingResponse(
+        _sse_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.delete("/sessions/{session_id}")

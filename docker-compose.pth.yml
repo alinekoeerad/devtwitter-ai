@@ -1,0 +1,105 @@
+networks:
+  pth-edge-net:
+    external: true
+  devtwitter-internal:
+    driver: bridge
+
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: pth-app-devtwitter-qdrant
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+    networks:
+      - devtwitter-internal
+    restart: unless-stopped
+
+  backend:
+    image: devtwitter-ai-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pth-app-devtwitter-api
+    # Note: fastembed (intfloat/multilingual-e5-large) requires ~3-4 GB RAM, so no 1024m cap is set here.
+    env_file:
+      - .env
+    environment:
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      SQLITE_DB_PATH: /app/data/devtwitter.db
+      FASTEMBED_CACHE_PATH: /app/fastembed_cache
+      HF_HOME: /app/fastembed_cache
+      ALLOWED_ORIGINS: ${PTH_ALLOWED_ORIGINS:-http://hub.localhost}
+    volumes:
+      - ./backend/data:/app/data
+      - ${FASTEMBED_HOST_CACHE:-./data/fastembed_cache}:/app/fastembed_cache
+    depends_on:
+      - qdrant
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=pth-edge-net"
+      - "traefik.http.routers.app-devtwitter-api.rule=PathPrefix(`/apps/devtwitter/api`)"
+      - "traefik.http.routers.app-devtwitter-api.priority=20"
+      - "traefik.http.routers.app-devtwitter-api.entrypoints=web"
+      # روی سرور پروداکشن (HTTPS) دو خط زیر را جایگزین entrypoints=web کنید:
+      # - "traefik.http.routers.app-devtwitter-api.entrypoints=websecure"
+      # - "traefik.http.routers.app-devtwitter-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.app-devtwitter-api.middlewares=pth-forwardauth@file,app-devtwitter-api-strip"
+      - "traefik.http.middlewares.app-devtwitter-api-strip.stripprefix.prefixes=/apps/devtwitter"
+      - "traefik.http.services.app-devtwitter-api.loadbalancer.server.port=8000"
+    networks:
+      - pth-edge-net
+      - devtwitter-internal
+    restart: unless-stopped
+
+  frontend:
+    image: devtwitter-ai-frontend-pth:latest
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_BASE_PATH: /apps/devtwitter
+        NEXT_PUBLIC_API_URL: /apps/devtwitter
+    container_name: pth-app-devtwitter
+    mem_limit: 1024m
+    depends_on:
+      backend:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=pth-edge-net"
+      - "traefik.http.routers.app-devtwitter.rule=PathPrefix(`/apps/devtwitter`)"
+      - "traefik.http.routers.app-devtwitter.priority=10"
+      - "traefik.http.routers.app-devtwitter.entrypoints=web"
+      # روی سرور پروداکشن (HTTPS) دو خط زیر را جایگزین entrypoints=web کنید:
+      # - "traefik.http.routers.app-devtwitter.entrypoints=websecure"
+      # - "traefik.http.routers.app-devtwitter.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.app-devtwitter.middlewares=pth-forwardauth@file"
+      - "traefik.http.services.app-devtwitter.loadbalancer.server.port=3000"
+    networks:
+      - pth-edge-net
+      - devtwitter-internal
+    restart: unless-stopped
+
+  bot:
+    image: devtwitter-ai-backend:latest
+    container_name: pth-app-devtwitter-bot
+    profiles:
+      - telegram-bot
+    command: ["python", "-m", "app.bot.bot"]
+    env_file:
+      - .env
+    environment:
+      BACKEND_API_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - devtwitter-internal
+    restart: on-failure

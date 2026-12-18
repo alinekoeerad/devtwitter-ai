@@ -1,11 +1,13 @@
 import { ExternalLink, Github, Send } from "lucide-react";
 
+import { BASE_PATH } from "@/lib/api";
+
 export function ChannelAttributionCard() {
   return (
     <div className="rounded-xl border border-slate-800/90 bg-slate-900/80 p-3.5 shadow-sm">
       <div className="flex items-center gap-3">
         <img
-          src="/images/devtwitter-logo.jpg"
+          src={`${BASE_PATH}/images/devtwitter-logo.jpg`}
           alt="DevTwitter Channel Logo"
           className="h-11 w-11 rounded-lg border border-sky-500/40 object-cover"
         />
