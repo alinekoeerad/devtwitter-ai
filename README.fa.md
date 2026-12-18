@@ -34,7 +34,7 @@
 | **فیلتر هوشمند مدیا و Offline GPU** | رد کردن GIFها و استیکرها، اولویت OCR برای کپشن‌های کوتاه، استخراج صوت + فریم‌های ویدیو با `ffmpeg` و اتصال به GPUهای رایگان Kaggle/Colab (`faster-whisper` + `Qwen2.5-VL-7B`) از طریق `media_cache_io.py`. |
 | **Hybrid Search و Intent Routing** | LLM مستقل از ارائه‌دهنده (`gemini-2.5-flash` + `gemini-3.5-flash-lite` با fallback خودکار `404`، یا Groq/OpenRouter `:free`) برای مسیریابی تک‌فراخوانی `retrieve` \| `history_only` \| `chitchat`، انکود هم‌زمان Dense+BM25، ادغام RRF و Reranking کالیبره‌شده. |
 | **Reply Thread، سهمیه و نشست‌های سرور** | اتصال دوطرفهٔ `reply_to_message_id` و `child_reply_ids` / `is_dirty`؛ نگهداری تاریخچه صرفاً سمت سرور (`UUIDv4` برای وب، `X-Bot-Secret` برای تلگرام) با محدودیت نرخ `slowapi`، سهمیهٔ روزانهٔ IP (`DailyQuotaModel`) و کلید موقت BYOK (`X-Gemini-Api-Key`). |
-| **استریم تاییدشده و رابط دوکاناله** | ماشین حالت استریم ارجاعات از نشت `[Post #ID]` جعلی جلوگیری می‌کند؛ شامل وب‌اپلیکیشن Next.js 15 RTL (پورت `3010:3000`، لوگوی هماهنگ با تم تیره/روشن، فیلتر چندسالهٔ پویا `FilterBar`، پرتکرارترین پرسش‌ها و مسدودسازی `<img>`) و Telegram Bot (`aiogram` v3 با استریم SSE، جدول‌های `<blockquote>`، `/start` پویا، `/year` چندساله و `/new`). |
+| **استریم تاییدشده و رابط دوکاناله** | ماشین حالت استریم ارجاعات از نشت `[Post #ID]` جعلی جلوگیری می‌کند؛ شامل وب‌اپلیکیشن Next.js 15 RTL (پورت `3010:3000`، لوگوی هماهنگ با تم تیره/روشن، فیلتر چندسالهٔ پویا `FilterBar`، پرتکرارترین پرسش‌ها و مسدودسازی `<img>`) و Telegram Bot (`aiogram` v3 با استریم SSE، جدول‌های `<blockquote>`، `/start` پویا، `/year` چندساله، `/api` کلید موقت BYOK و سهمیه، `/model` انتخابگر زندهٔ مدل و `/new`). |
 
 ---
 

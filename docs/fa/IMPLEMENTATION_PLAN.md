@@ -98,7 +98,7 @@ flowchart LR
 - [x] پیاده‌سازی تاریخچهٔ سمت سرور `ChatSession` / `ChatMessage` (`MAX_HISTORY_TURNS=8`)، سهمیهٔ روزانه `DailyQuotaModel` (`DEFAULT_DAILY_FREE_QUOTA=20`)، کلید شخصی موقت BYOK (`X-Gemini-Api-Key`, `X-Gemini-Model`)، اندپوینت‌های `GET /api/v1/quota`، `GET /api/v1/models`، `GET /api/v1/popular-questions`، `DELETE /api/v1/sessions/{session_id}` و محدودیت نرخ `slowapi` در `routes_chat.py` / `routes_quota.py` / `routes_posts.py`.
 - [x] پیاده‌سازی `LLMClient` مستقل از ارائه‌دهنده (`gemini-2.5-flash` + `gemini-3.5-flash-lite` با fallback `404` و `ThinkingConfig(thinking_budget=0)` روی JSON نسخه ۲.۵ و پشتیبانی از Groq/OpenRouter).
 - [x] پیاده‌سازی `query_analyzer.py` (مسیریابی `intent`، بازنویسی، فیلترهای `years: list[int]` / `content_types`، معادل‌های FA/EN)، `retriever.py` (انکود هم‌زمان E5+BM25، فیلتر چندساله `MatchAny` در Qdrant، گیت امتناع پیش از `log1p`) و `generator.py` (ماشین حالت استریم ارجاعات با حفظ `prior_cited` در تمام نوبت‌های غیرِ `chitchat`).
-- [x] افزودن تست‌های واحد `pytest` (`test_citation_stream.py`، `test_quota_and_byok.py`، `test_bot_formatting.py` — در مجموع **۳۸ تست پاس‌شده**).
+- [x] افزودن تست‌های واحد `pytest` (`test_citation_stream.py`، `test_quota_and_byok.py`، `test_bot_formatting.py` — در مجموع **۴۰ تست پاس‌شده**).
 - [x] پیاده‌سازی `backend/eval/run_eval.py` (گزارش `Recall@5`، `Abstention Accuracy` و `Faithfulness` با LLM-as-a-Judge همراه با **بازهٔ اطمینان ۹۵٪ ویلسون**، `MRR@5` و `TTFT_ms` `p50`/`p95`) و دیتاست‌های پایهٔ `backend/eval/golden_dev.json` (۵ سؤال) و `backend/eval/golden_test.json` (۶ سؤال شامل حالت‌های ZWNJ مثل `می‌خواهم/میخواهم` و جفت‌های دوزبانه مثل `داکر/Docker`).
 - [ ] گسترش `golden_dev.json` (~۲۵ سؤال) و `golden_test.json` (~۲۵ تا ۳۵ سؤال) و تایید کامل معیارهای گیت ارزیابی فاز ۳.
 
@@ -124,8 +124,8 @@ flowchart LR
 **هدف:** اتصال بات تلگرام از طریق HTTP API احراز هویت‌شده و تکمیل `docker-compose.yml` برای تمام سرویس‌ها.
 
 - [x] پیاده‌سازی `backend/app/bot/bot.py`، `formatting.py` و `handlers.py` با `aiogram` v3:
-  - ثبت خودکار منوی دستورات (`set_my_commands`): `/start`، `/new`، `/year`، `/stats`، `/help`، `/about` و دستور ادمین `/sync` (`TELEGRAM_ADMIN_IDS` + `ADMIN_API_KEY`).
-  - استریم زنده SSE (`/api/v1/chat/stream`)، تبدیل Markdown به Telegram HTML (کارت‌های `<blockquote>` برای جداول و لینک کلیک‌پذیر `[Post #ID]`)، ۳ سؤال پرتکرار پویا در `/start`، منوی شیشه‌ای چندساله `/year` و دکمه‌های ۲ ستونه منابع.
+  - ثبت خودکار منوی دستورات (`set_my_commands`): `/start`، `/new`، `/year`، `/api`، `/model`، `/stats`، `/help`، `/about` و دستور ادمین `/sync` (`TELEGRAM_ADMIN_IDS` + `ADMIN_API_KEY`).
+  - استریم زنده SSE (`/api/v1/chat/stream`)، تبدیل Markdown به Telegram HTML (کارت‌های `<blockquote>` برای جداول و لینک کلیک‌پذیر `[Post #ID]`)، ۳ سؤال پرتکرار پویا در `/start`، منوی شیشه‌ای چندساله `/year`، `/api` (کلید شخصی موقت BYOK در حافظهٔ رم با حذف فوری پیام و کارت سهمیه)، `/model` (انتخابگر صفحه‌بندی‌شده و زندهٔ مدل‌های Gemini) و دکمه‌های ۲ ستونه منابع.
 - [x] توسعهٔ `docker-compose.yml` (۴ سرویس: `qdrant`, `backend`, `bot`, `frontend` روی `3010:3000`)، ساخت `backend/Dockerfile` و `frontend/Dockerfile` (`node:22-slim`)، افزودن `.github/workflows/ci.yml` و به‌روزرسانی `README.md` / `README.fa.md`.
 
 > [!TIP]

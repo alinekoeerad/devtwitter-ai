@@ -46,6 +46,8 @@ async def main() -> None:
                 BotCommand(command="start", description="شروع و معرفی ربات"),
                 BotCommand(command="new", description="شروع گفتگوی جدید (پاک‌سازی حافظه)"),
                 BotCommand(command="year", description="فیلتر جستجو بر اساس سال"),
+                BotCommand(command="api", description="تنظیم کلید شخصی Gemini و سهمیه"),
+                BotCommand(command="model", description="انتخاب مدل هوش مصنوعی Gemini"),
                 BotCommand(command="stats", description="آمار آرشیو ایندکس‌شده"),
                 BotCommand(command="help", description="راهنمای دستورات"),
                 BotCommand(command="about", description="درباره منبع و @DevTwitter"),

@@ -220,7 +220,7 @@ async def chat_sync(
         settings,
         is_owner=is_owner,
         is_byok=is_byok,
-        is_telegram=(channel == "telegram"),
+        telegram_session_id=(session_id if channel == "telegram" else None),
     )
 
     history, prior_cited = await _load_server_history(
@@ -325,7 +325,7 @@ async def chat_stream(
         settings,
         is_owner=is_owner,
         is_byok=is_byok,
-        is_telegram=(channel == "telegram"),
+        telegram_session_id=(session_id if channel == "telegram" else None),
     )
 
     history, prior_cited = await _load_server_history(

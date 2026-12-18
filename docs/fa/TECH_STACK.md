@@ -31,8 +31,8 @@
 | **Vector Database** | Qdrant (`qdrant-client`) | حالت `QDRANT_MODE=server` (`http://qdrant:6333`)، کالکشن `devtwitter_multilingual_e5_large`، شناسه‌های قطعی `uuid5` |
 | **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | جداول `Posts` (`is_dirty`)، `UrlCache`، `MediaCache`، `SyncState`، `ChatSession`، `ChatMessage`، `DailyQuota` |
 | **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | استخراج ناهمگام همراه با بررسی هاپ ریدایرکت SSRF (`follow_redirects=False`) |
-| **Telegram Bot** | `aiogram` v3.x | استریم زنده SSE، HTML و کارت‌های `<blockquote>` در `formatting.py`، منوی `set_my_commands`، `/start` پویا، `/year` چندساله، `/new`، `X-Bot-Secret` |
-| **Testing & CI** | `pytest`, `pytest-asyncio`, GitHub Actions (`.github/workflows/ci.yml`) | **۳۸ تست واحد خودکار** (`persian`, `SSRF`, `chunking`, `media_cache_io`, `citation_stream`, `quota_and_byok`, `bot_formatting`) + CI بیلد Next.js |
+| **Telegram Bot** | `aiogram` v3.x | استریم زنده SSE، HTML و کارت‌های `<blockquote>` در `formatting.py`، منوی `set_my_commands`، `/start` پویا، `/year` چندساله، `/api` (کلید موقت BYOK + سهمیه)، `/model` (انتخابگر زنده مدل Gemini)، `/new`، `X-Bot-Secret` |
+| **Testing & CI** | `pytest`, `pytest-asyncio`, GitHub Actions (`.github/workflows/ci.yml`) | **۴۰ تست واحد خودکار** (`persian`, `SSRF`, `chunking`, `media_cache_io`, `citation_stream`, `quota_and_byok`, `bot_formatting`) + CI بیلد Next.js |
 
 ### Frontend Web Application (TypeScript)
 
@@ -173,7 +173,7 @@ devtwitter-ai/
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | آستانهٔ امتناع برای `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | آستانهٔ امتناع برای Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | پنجرهٔ لغزان نوبت‌های `ChatMessage` بارگذاری‌شده از سرور |
-| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | سقف پرسش روزانه رایگان به ازای هر IP (معاف با `X-Admin-Key`، کلید شخصی `X-Gemini-Api-Key` یا `tg_*` + `X-Bot-Secret`) |
+| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | سقف پرسش روزانه رایگان به ازای هر IP (وب) / چت (تلگرام)؛ معاف با `X-Admin-Key` یا کلید شخصی موقت BYOK `X-Gemini-Api-Key` |
 | `FAST_LLM_MODEL` | `gemini-3.5-flash-lite` | LLM | مدل سریع مسیریابی و JSON (با fallback خودکار روی `PRIMARY_LLM_MODEL` در خطای `404`) |
 | `FASTEMBED_HOST_CACHE` | `./data/fastembed_cache` | Embeddings | مسیر کش لینوکسی ONNX روی میزبان برای Docker (متغیر `docker-compose.yml`) |
 | `FASTEMBED_CACHE_PATH` | `/app/fastembed_cache` | Embeddings | مسیر کش ONNX درون کانتینر که توسط `qdrant.py` خوانده می‌شود |

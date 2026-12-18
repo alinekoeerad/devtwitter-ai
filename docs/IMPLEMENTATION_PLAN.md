@@ -88,7 +88,7 @@ flowchart LR
 - [x] Implement server-side `ChatSession` / `ChatMessage` history (`MAX_HISTORY_TURNS=8`), `DailyQuotaModel` (`DEFAULT_DAILY_FREE_QUOTA=20`), transient BYOK (`X-Gemini-Api-Key`, `X-Gemini-Model`), `GET /api/v1/quota`, `GET /api/v1/models`, `GET /api/v1/popular-questions`, `DELETE /api/v1/sessions/{session_id}`, and `slowapi` rate limiting in `routes_chat.py` / `routes_quota.py` / `routes_posts.py`.
 - [x] Implement provider-agnostic `LLMClient` (`gemini-2.5-flash` + `gemini-3.5-flash-lite` with `404` fallback, `ThinkingConfig(thinking_budget=0)` on 2.5 JSON calls, plus OpenAI-compatible Groq/OpenRouter).
 - [x] Implement `query_analyzer.py` (single-call `intent` routing, rewrite, `years: list[int]` / `content_types` filters, FA/EN variants), `retriever.py` (concurrent E5+BM25 encoding, Qdrant `MatchAny` multi-year filter, Abstention Gate before `log1p` boost), and `generator.py` (Streaming Citation State Machine preserving `prior_cited` across non-`chitchat` follow-up turns).
-- [x] Add `pytest` unit tests (`test_citation_stream.py`, `test_quota_and_byok.py`, `test_bot_formatting.py` — **38 tests passing** total).
+- [x] Add `pytest` unit tests (`test_citation_stream.py`, `test_quota_and_byok.py`, `test_bot_formatting.py` — **40 tests passing** total).
 - [x] Implement `backend/eval/run_eval.py` (reporting `Recall@5`, `Abstention Accuracy`, `Faithfulness` via LLM-as-a-Judge with **95% Wilson confidence intervals**, `MRR@5`, and `TTFT_ms` `p50`/`p95`) and starter datasets `backend/eval/golden_dev.json` (5 cases) and `backend/eval/golden_test.json` (6 cases including ZWNJ variants `می‌خواهم/میخواهم` and bilingual pairs `داکر/Docker`).
 - [ ] Expand `golden_dev.json` (~25 tuning questions) and `golden_test.json` (~25–35 held-out questions) and verify all Phase 3 evaluation gate targets.
 
@@ -114,8 +114,8 @@ flowchart LR
 **Goal:** Connect the Telegram bot interface via authenticated HTTP API and extend `docker-compose.yml` with all services.
 
 - [x] Implement `backend/app/bot/bot.py`, `formatting.py`, and `handlers.py` using `aiogram` v3:
-  - Auto-registered menu commands (`set_my_commands`): `/start`, `/new`, `/year`, `/stats`, `/help`, `/about`, plus admin `/sync` (`TELEGRAM_ADMIN_IDS` + `ADMIN_API_KEY`).
-  - Live SSE streaming (`/api/v1/chat/stream`), Markdown-to-Telegram-HTML (`<blockquote>` comparison cards for tables, clickable `[Post #ID]` links), dynamic Top-3 popular questions on `/start`, multi-year `/year` inline keyboard, and 2-column compact source buttons.
+  - Auto-registered menu commands (`set_my_commands`): `/start`, `/new`, `/year`, `/api`, `/model`, `/stats`, `/help`, `/about`, plus admin `/sync` (`TELEGRAM_ADMIN_IDS` + `ADMIN_API_KEY`).
+  - Live SSE streaming (`/api/v1/chat/stream`), Markdown-to-Telegram-HTML (`<blockquote>` comparison cards for tables, clickable `[Post #ID]` links), dynamic Top-3 popular questions on `/start`, multi-year `/year` inline keyboard, `/api` (transient in-memory BYOK Gemini API key with immediate message deletion & per-chat quota card), `/model` (paginated live Gemini model selector), and 2-column compact source buttons.
 - [x] Extend `docker-compose.yml` (4 services: `qdrant`, `backend`, `bot`, `frontend` on `3010:3000`), add `backend/Dockerfile`, `frontend/Dockerfile` (`node:22-slim`), `.github/workflows/ci.yml`, and update `README.md` / `README.fa.md`.
 
 > [!TIP]

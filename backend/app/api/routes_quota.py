@@ -53,10 +53,13 @@ def _client_ip(request: Request) -> str:
     return "unknown"
 
 
-def get_client_quota_key(request: Request) -> tuple[str, str, int]:
+def get_client_quota_key(
+    request: Request, *, telegram_session_id: str | None = None
+) -> tuple[str, str, int]:
     """Return (hashed_quota_key, reset_at_iso, reset_in_seconds) for the current UTC day."""
     day_str, reset_at_iso, reset_in = _utc_day_and_reset()
-    raw = f"{_client_ip(request)}:{day_str}".encode("utf-8")
+    subject = telegram_session_id if telegram_session_id else _client_ip(request)
+    raw = f"{subject}:{day_str}".encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()
     return digest, reset_at_iso, reset_in
 
@@ -68,9 +71,22 @@ async def get_quota_status(
     *,
     is_owner: bool,
     is_byok: bool,
+    telegram_session_id: str | None = None,
 ) -> dict[str, Any]:
     """Read current quota status without consuming a turn."""
-    quota_key, reset_at_iso, reset_in = get_client_quota_key(request)
+    quota_key, reset_at_iso, reset_in = get_client_quota_key(
+        request, telegram_session_id=telegram_session_id
+    )
+    if is_byok:
+        return {
+            "mode": "byok",
+            "limit": None,
+            "used": 0,
+            "remaining": None,
+            "reset_at_iso": reset_at_iso,
+            "reset_in_seconds": reset_in,
+            "owner_valid": is_owner,
+        }
     if is_owner:
         return {
             "mode": "owner",
@@ -80,16 +96,6 @@ async def get_quota_status(
             "reset_at_iso": reset_at_iso,
             "reset_in_seconds": reset_in,
             "owner_valid": True,
-        }
-    if is_byok:
-        return {
-            "mode": "byok",
-            "limit": None,
-            "used": 0,
-            "remaining": None,
-            "reset_at_iso": reset_at_iso,
-            "reset_in_seconds": reset_in,
-            "owner_valid": False,
         }
 
     limit = max(1, settings.default_daily_free_quota)
@@ -115,13 +121,15 @@ async def check_and_consume_quota(
     *,
     is_owner: bool,
     is_byok: bool,
-    is_telegram: bool,
+    telegram_session_id: str | None = None,
 ) -> dict[str, Any]:
     """Enforce and atomically increment server-side daily free quota when applicable."""
-    quota_key, reset_at_iso, reset_in = get_client_quota_key(request)
-    if is_owner or is_byok or is_telegram:
+    quota_key, reset_at_iso, reset_in = get_client_quota_key(
+        request, telegram_session_id=telegram_session_id
+    )
+    if is_owner or is_byok:
         return {
-            "mode": "owner" if is_owner else ("byok" if is_byok else "telegram"),
+            "mode": "byok" if is_byok else "owner",
             "limit": None,
             "used": 0,
             "remaining": None,
@@ -216,11 +224,22 @@ def _fetch_gemini_models_sync(api_key: str) -> list[dict[str, Any]]:
 @router.get("/quota")
 async def read_quota(
     request: Request,
+    session_id: str | None = None,
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret"),
     x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> dict[str, Any]:
     """Return current server-side quota status and validate optional owner/BYOK state."""
     settings = request.app.state.settings
+    telegram_session_id: str | None = None
+    if session_id and session_id.startswith("tg_"):
+        if not x_bot_secret or x_bot_secret != settings.bot_internal_secret:
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: invalid X-Bot-Secret for tg_* session.",
+            )
+        telegram_session_id = session_id
+
     is_owner = bool(x_admin_key and settings.admin_api_key and x_admin_key == settings.admin_api_key)
     is_byok = bool(x_gemini_api_key and x_gemini_api_key.strip())
     return await get_quota_status(
@@ -229,6 +248,7 @@ async def read_quota(
         settings,
         is_owner=is_owner,
         is_byok=is_byok,
+        telegram_session_id=telegram_session_id,
     )
 
 

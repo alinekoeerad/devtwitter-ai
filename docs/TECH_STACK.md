@@ -29,8 +29,8 @@
 | **Vector Database** | Qdrant (`qdrant-client`) | `QDRANT_MODE=server` (`http://qdrant:6333`), collection `devtwitter_multilingual_e5_large`, deterministic `uuid5` point IDs |
 | **Relational Cache** | SQLite + SQLAlchemy 2.0 + `aiosqlite` | `Posts` (`is_dirty`), `UrlCache`, `MediaCache`, `SyncState`, `ChatSession`, `ChatMessage`, `DailyQuota` |
 | **Parsing & Scraping** | `httpx`, `trafilatura`, `PyMuPDF`, `youtube-transcript-api` | Async extraction with `follow_redirects=False` SSRF hop guard |
-| **Telegram Bot** | `aiogram` v3.x | Live SSE streaming, `formatting.py` HTML & `<blockquote>` cards, `set_my_commands`, dynamic `/start`, multi-year `/year`, `/new`, `X-Bot-Secret` |
-| **Testing & CI** | `pytest`, `pytest-asyncio`, GitHub Actions (`.github/workflows/ci.yml`) | **38 automated unit tests** (`persian`, `SSRF`, `chunking`, `media_cache_io`, `citation_stream`, `quota_and_byok`, `bot_formatting`) + Next.js build CI |
+| **Telegram Bot** | `aiogram` v3.x | Live SSE streaming, `formatting.py` HTML & `<blockquote>` cards, `set_my_commands`, dynamic `/start`, multi-year `/year`, `/api` (transient BYOK + quota), `/model` (live Gemini selector), `/new`, `X-Bot-Secret` |
+| **Testing & CI** | `pytest`, `pytest-asyncio`, GitHub Actions (`.github/workflows/ci.yml`) | **40 automated unit tests** (`persian`, `SSRF`, `chunking`, `media_cache_io`, `citation_stream`, `quota_and_byok`, `bot_formatting`) + Next.js build CI |
 
 ### Frontend Web Application (TypeScript)
 
@@ -163,7 +163,7 @@ devtwitter-ai/
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | Abstention threshold for `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | Abstention threshold for Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | Sliding window of server-side `ChatMessage` turns |
-| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | Per-IP daily free chat limit (bypassed by `X-Admin-Key`, BYOK `X-Gemini-Api-Key`, or `tg_*` + `X-Bot-Secret`) |
+| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | Per-IP (Web) / per-chat (Telegram) daily free chat limit (bypassed by `X-Admin-Key` or transient BYOK `X-Gemini-Api-Key`) |
 | `FAST_LLM_MODEL` | `gemini-3.5-flash-lite` | LLM | Fast JSON routing/reranking model (falls back to `PRIMARY_LLM_MODEL` on `404`) |
 | `FASTEMBED_HOST_CACHE` | `./data/fastembed_cache` | Embeddings | Linux-compatible Docker bind mount for local ONNX cache (used in `docker-compose.yml`) |
 | `FASTEMBED_CACHE_PATH` | `/app/fastembed_cache` | Embeddings | In-container fastembed ONNX cache path read by `qdrant.py` |

@@ -205,7 +205,7 @@ sequenceDiagram
 | `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> رویدادهای نام‌گذاری‌شدهٔ SSE: `event: token` (`{"text"}`)، `event: sources` (`{"session_id", "sources", "quota", "query_metadata"}` با `ttft_ms`)، `event: error` (`{"message"}`) |
 | `GET` | `/api/v1/posts/{message_id}` | Public | دریافت جزئیات کامل `EnrichedPost` به همراه `replies` برای پنل بازرسی پست |
 | `GET` | `/api/v1/popular-questions` | Public | پارامتر `?limit=3` -> دریافت ۳ پرسش پرتکرار واقعی کاربران از `ChatMessageModel` در SQLite |
-| `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key` | وضعیت سهمیهٔ رایگان روزانه سمت سرور، زمان بازنشانی یا وضعیت معافیت `owner` / `byok` / `telegram` (`tg_*` + `X-Bot-Secret`) |
+| `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key`؛ و `X-Bot-Secret` برای `?session_id=tg_*` | وضعیت سهمیهٔ رایگان روزانه سمت سرور (به ازای IP در وب و به ازای `tg_<chat_id>` در تلگرام)، زمان بازنشانی یا وضعیت معافیت `owner` / `byok` |
 | `GET` | `/api/v1/models` | اختیاری `X-Gemini-Api-Key` | دریافت پویای مدل‌های `generateContent` جمینای (کش ۱ ساعته) و اعتبارسنجی کلید شخصی |
 | `DELETE` | `/api/v1/sessions/{session_id}` | برای `tg_*` نیازمند `X-Bot-Secret` | حذف نشست `ChatSession` و تاریخچهٔ `ChatMessage` سمت سرور |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | بدنهٔ اختیاری `{ years?: int[], tiers?: str[], limit?: int }` -> `{ status: "started", years, tiers }` (همگام‌سازی تدریجی GitHub) |

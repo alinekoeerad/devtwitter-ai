@@ -226,6 +226,6 @@ class EnrichedPost(BaseModel):
 | :--- | :--- | :--- |
 | **`chat_sessions`** (`ChatSession`) | `session_id` (PK: `UUIDv4` برای وب، `tg_<chat_id>` محافظت‌شده با `X-Bot-Secret` برای تلگرام)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | جداسازی نشست‌های وب و تلگرام؛ مسدودسازی دسترسی عمومی به شناسه‌های `tg_*` |
 | **`chat_messages`** (`ChatMessage`) | `id` (PK)، `session_id` (FK `ON DELETE CASCADE`)، `role` (`user` \| `assistant`)، `content` (متن **پاکسازی‌شده** پس از بررسی ارجاعات)، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ نوبت‌های تاییدشده برای Whitelist نوبت‌های پیگیری و بازنویسی کوئری |
-| **`daily_quotas`** (`DailyQuota`) | `quota_key` (PK: هش SHA-256 از IP کلاینت + تاریخ UTC `YYYY-MM-DD`)، `used_count`، `updated_at` | اعمال سقف سهمیهٔ رایگان روزانه (`DEFAULT_DAILY_FREE_QUOTA`) سمت سرور (معاف با `X-Admin-Key`، کلید شخصی BYOK `X-Gemini-Api-Key` یا `tg_*` + `X-Bot-Secret`) |
+| **`daily_quotas`** (`DailyQuota`) | `quota_key` (PK: هش SHA-256 از IP کلاینت یا `tg_<chat_id>` + تاریخ UTC `YYYY-MM-DD`)، `used_count`، `updated_at` | اعمال سقف سهمیهٔ رایگان روزانه (`DEFAULT_DAILY_FREE_QUOTA`) سمت سرور به ازای IP (وب) یا چت (تلگرام)، معاف با `X-Admin-Key` یا کلید شخصی موقت BYOK `X-Gemini-Api-Key` |
 
 </div>

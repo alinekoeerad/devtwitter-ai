@@ -29,37 +29,128 @@ async def test_server_daily_quota_enforced_and_bypassed(tmp_path: Path) -> None:
     req = _fake_request("198.51.100.7")
 
     q1 = await routes_quota.check_and_consume_quota(
-        session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+        session_maker, req, settings, is_owner=False, is_byok=False, telegram_session_id=None
     )
     assert q1["mode"] == "free"
     assert q1["used"] == 1
     assert q1["remaining"] == 1
 
     q2 = await routes_quota.check_and_consume_quota(
-        session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+        session_maker, req, settings, is_owner=False, is_byok=False, telegram_session_id=None
     )
     assert q2["used"] == 2
     assert q2["remaining"] == 0
 
     with pytest.raises(HTTPException) as exc_info:
         await routes_quota.check_and_consume_quota(
-            session_maker, req, settings, is_owner=False, is_byok=False, is_telegram=False
+            session_maker, req, settings, is_owner=False, is_byok=False, telegram_session_id=None
         )
     assert exc_info.value.status_code == 429
     assert exc_info.value.detail["code"] == "quota_exceeded"
 
     # Owner and BYOK bypass quota even after free limit is exhausted
     owner_q = await routes_quota.check_and_consume_quota(
-        session_maker, req, settings, is_owner=True, is_byok=False, is_telegram=False
+        session_maker, req, settings, is_owner=True, is_byok=False, telegram_session_id=None
     )
     assert owner_q["mode"] == "owner"
     assert owner_q["remaining"] is None
 
     byok_q = await routes_quota.check_and_consume_quota(
-        session_maker, req, settings, is_owner=False, is_byok=True, is_telegram=False
+        session_maker, req, settings, is_owner=False, is_byok=True, telegram_session_id=None
     )
     assert byok_q["mode"] == "byok"
     assert byok_q["remaining"] is None
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_telegram_per_chat_quota_isolation_and_byok_bypass(tmp_path: Path) -> None:
+    """Telegram chats from the same bot IP have independent daily quotas and BYOK/owner bypass."""
+    db_path = tmp_path / "tg_quota.db"
+    engine, session_maker = create_engine_and_session(str(db_path))
+    await init_db(engine)
+
+    settings = Settings(
+        default_daily_free_quota=2,
+        admin_api_key="owner-secret",
+        bot_internal_secret="bot-sec",
+    )
+    same_bot_ip_req = _fake_request("172.18.0.5")
+
+    # Exhaust tg_1001 quota
+    await routes_quota.check_and_consume_quota(
+        session_maker,
+        same_bot_ip_req,
+        settings,
+        is_owner=False,
+        is_byok=False,
+        telegram_session_id="tg_1001",
+    )
+    await routes_quota.check_and_consume_quota(
+        session_maker,
+        same_bot_ip_req,
+        settings,
+        is_owner=False,
+        is_byok=False,
+        telegram_session_id="tg_1001",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await routes_quota.check_and_consume_quota(
+            session_maker,
+            same_bot_ip_req,
+            settings,
+            is_owner=False,
+            is_byok=False,
+            telegram_session_id="tg_1001",
+        )
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.detail["code"] == "quota_exceeded"
+
+    # tg_1002 from the exact same IP still has its own fresh quota
+    other_chat_q = await routes_quota.check_and_consume_quota(
+        session_maker,
+        same_bot_ip_req,
+        settings,
+        is_owner=False,
+        is_byok=False,
+        telegram_session_id="tg_1002",
+    )
+    assert other_chat_q["mode"] == "free"
+    assert other_chat_q["used"] == 1
+    assert other_chat_q["remaining"] == 1
+
+    # tg_1001 bypasses quota with personal BYOK key or owner key
+    byok_q = await routes_quota.check_and_consume_quota(
+        session_maker,
+        same_bot_ip_req,
+        settings,
+        is_owner=False,
+        is_byok=True,
+        telegram_session_id="tg_1001",
+    )
+    assert byok_q["mode"] == "byok"
+    assert byok_q["remaining"] is None
+
+    # GET /api/v1/quota?session_id=tg_1001 requires X-Bot-Secret
+    app = FastAPI()
+    app.include_router(routes_quota.router)
+    app.state.settings = settings
+    app.state.session_maker = session_maker
+
+    with TestClient(app) as client:
+        res_forbidden = client.get("/api/v1/quota?session_id=tg_1001")
+        assert res_forbidden.status_code == 403
+
+        res_ok = client.get(
+            "/api/v1/quota?session_id=tg_1001",
+            headers={"X-Bot-Secret": "bot-sec"},
+        )
+        assert res_ok.status_code == 200
+        data = res_ok.json()
+        assert data["mode"] == "free"
+        assert data["used"] == 2
+        assert data["remaining"] == 0
 
     await engine.dispose()
 

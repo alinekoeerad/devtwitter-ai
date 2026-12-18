@@ -181,7 +181,7 @@ sequenceDiagram
 | `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Named SSE events: `event: token` (`{"text"}`), `event: sources` (`{"session_id", "sources", "quota", "query_metadata"}` with `ttft_ms`), `event: error` (`{"message"}`) |
 | `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details + `replies` for Post Inspector Drawer |
 | `GET` | `/api/v1/popular-questions` | Public | Query `?limit=3` -> Returns live Top-N most-asked real user questions from SQLite `ChatMessageModel` |
-| `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key` | Returns server-side daily free quota status, reset countdown, or `owner` / `byok` / `telegram` (`tg_*` + `X-Bot-Secret`) bypass status |
+| `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key`; `X-Bot-Secret` for `?session_id=tg_*` | Returns server-side daily free quota status (per-IP for Web, per `tg_<chat_id>` for Bot), reset countdown, or `owner` / `byok` bypass status |
 | `GET` | `/api/v1/models` | Optional `X-Gemini-Api-Key` | Dynamically lists available `generateContent` Gemini models (1h cached) and validates user BYOK keys |
 | `DELETE` | `/api/v1/sessions/{session_id}` | `X-Bot-Secret` required for `tg_*` | Deletes server-side `ChatSession` and its `ChatMessage` history |
 | `POST` | `/api/v1/sync` | `X-Admin-Key` | Optional body `{ years?: int[], tiers?: str[], limit?: int }` -> `{ status: "started", years, tiers }` (incremental GitHub sync & indexing) |
