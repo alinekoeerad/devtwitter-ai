@@ -546,3 +546,14 @@ input::placeholder {
 .stream-dot {
   animation: softPulse 1.2s ease-in-out infinite;
 }
+
+/* Theme-aware logo variant */
+.logo-img-light {
+  display: none;
+}
+[data-theme="light"] .logo-img-dark {
+  display: none;
+}
+[data-theme="light"] .logo-img-light {
+  display: block;
+}

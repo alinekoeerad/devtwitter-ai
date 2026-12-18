@@ -136,8 +136,8 @@ export function FilterSidebar({
             onClick={onNewChat}
             className="flex items-center gap-2.5 text-right group"
           >
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center glass-panel p-1 shrink-0 group-hover:border-[var(--accent-border)] transition">
-              <DevTwitterLogo className="w-7 h-7" />
+            <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 ring-[var(--border-subtle)] shadow-sm group-hover:ring-[var(--accent-border)] transition">
+              <DevTwitterLogo className="w-full h-full" />
             </div>
             <div className="leading-tight">
               <div className="font-bold text-sm tracking-tight" dir="ltr">
@@ -423,7 +423,9 @@ export function FilterSidebar({
           className="rounded-xl glass-panel px-3 py-2.5 flex items-center justify-between gap-2 hover:border-[var(--accent-border)] transition"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <DevTwitterLogo className="w-4 h-4 shrink-0" />
+            <span className="w-5 h-5 rounded-md overflow-hidden shrink-0 ring-1 ring-[var(--border-subtle)]">
+              <DevTwitterLogo className="w-full h-full" />
+            </span>
             <span className="font-mono text-[11px] font-semibold text-accent truncate" dir="ltr">
               @DevTwitter
             </span>

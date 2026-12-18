@@ -598,8 +598,8 @@ export function ChatWindow() {
 
             <div className="relative z-10 w-full max-w-2xl space-y-7">
               <div className="text-center space-y-3.5">
-                <div className="mx-auto w-16 h-16 rounded-2xl glass-panel flex items-center justify-center p-2">
-                  <DevTwitterLogo className="w-12 h-12" />
+                <div className="mx-auto w-16 h-16 rounded-2xl overflow-hidden shadow-lg ring-1 ring-[var(--border-strong)]">
+                  <DevTwitterLogo className="w-full h-full" />
                 </div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-accent text-xs font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
