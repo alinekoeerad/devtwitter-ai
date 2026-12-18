@@ -23,27 +23,51 @@ from app.utils.persian import normalize_persian_display
 logger = logging.getLogger(__name__)
 router = Router(name="devtwitter_bot")
 
-# In-memory per-chat year filter (session history itself lives in FastAPI/SQLite)
-_chat_year_filters: dict[int, int | None] = {}
+# In-memory per-chat year filters (multi-year set) & last shown popular questions
+_chat_year_filters: dict[int, set[int]] = {}
+_chat_suggested_questions: dict[int, list[str]] = {}
 
 MAX_TELEGRAM_MSG_LEN = 4000
 _STREAM_EDIT_INTERVAL_SEC = 0.85
 _STREAM_PREVIEW_MAX_CHARS = 3800
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
-_SAMPLE_QUESTIONS: dict[str, tuple[str, str]] = {
-    "docker": (
-        "🐳 ابزارهای مانیتورینگ Docker",
-        "ابزارهای سبک برای مانیتورینگ کانتینرهای Docker و دیدن لاگ‌ها در کانال چه چیزهایی معرفی شده؟",
-    ),
-    "postman": (
-        "⚡ جایگزین‌های Postman",
-        "ابزارهای جایگزین Postman که در کانال معرفی شده چیست؟",
-    ),
-    "react2shell": (
-        "🛡️ آسیب‌پذیری react2shell",
-        "درباره آسیب‌پذیری react2shell یا CVE-2025-55182 در React و Next.js چه نکاتی در کانال گفته شده؟",
-    ),
-}
+_DEFAULT_POPULAR_QUESTIONS: list[dict[str, Any]] = [
+    {
+        "query": "ابزارهای سبک برای مانیتورینگ کانتینرهای Docker در کانال چیست؟",
+        "label": "ابزارهای سبک مانیتورینگ Docker",
+        "count": 0,
+    },
+    {
+        "query": "ابزارهای جایگزین Postman که در کانال معرفی شده چیست؟",
+        "label": "ابزارهای جایگزین Postman در کانال",
+        "count": 0,
+    },
+    {
+        "query": "نکات مهم بهینه‌سازی Vite و ابزارهای بیلد جاوااسکریپت در کانال چیست؟",
+        "label": "نکات بهینه‌سازی Vite و ابزارهای بیلد",
+        "count": 0,
+    },
+]
+
+
+def _to_persian_digits(value: int | str) -> str:
+    return str(value).translate(_PERSIAN_DIGITS)
+
+
+def _format_years_summary(years: set[int]) -> str:
+    """Format selected years concisely (e.g. '۲۰۲۳ تا ۲۰۲۵' or '۲۰۲۵، ۲۰۲۱')."""
+    if not years:
+        return "همه سال‌ها"
+    sorted_asc = sorted(years)
+    if len(sorted_asc) == 1:
+        return _to_persian_digits(sorted_asc[0])
+    is_consecutive = all(
+        sorted_asc[i] == sorted_asc[i - 1] + 1 for i in range(1, len(sorted_asc))
+    )
+    if is_consecutive:
+        return f"{_to_persian_digits(sorted_asc[0])} تا {_to_persian_digits(sorted_asc[-1])}"
+    return "، ".join(_to_persian_digits(y) for y in reversed(sorted_asc))
 
 
 def _split_message(text: str, limit: int = MAX_TELEGRAM_MSG_LEN) -> list[str]:
@@ -80,7 +104,7 @@ def _build_sources_keyboard(sources: list[dict]) -> InlineKeyboardMarkup:
         pid = int(msg_id)
         seen_ids.add(pid)
         year = src.get("year")
-        label = f"📌 #{pid} · {year}" if year else f"📌 #{pid}"
+        label = f"📌 #{pid} · {_to_persian_digits(year)}" if year else f"📌 #{pid}"
         current_row.append(InlineKeyboardButton(text=label, url=str(url)))
         if len(current_row) == 2:
             rows.append(current_row)
@@ -100,42 +124,38 @@ def _build_sources_keyboard(sources: list[dict]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _build_start_keyboard() -> InlineKeyboardMarkup:
-    """Build welcome keyboard with sample questions, quick menus, and channel link."""
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text=_SAMPLE_QUESTIONS["docker"][0], callback_data="q:docker"
-            ),
-            InlineKeyboardButton(
-                text=_SAMPLE_QUESTIONS["postman"][0], callback_data="q:postman"
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                text=_SAMPLE_QUESTIONS["react2shell"][0], callback_data="q:react2shell"
-            ),
-        ],
+def _build_start_keyboard(popular: list[dict[str, Any]]) -> InlineKeyboardMarkup:
+    """Build clean symmetrical welcome keyboard: 3 full-width popular questions + 2x2 utility rows."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, item in enumerate(popular[:3]):
+        label = str(item.get("label") or item.get("query") or "")[:44]
+        rows.append([InlineKeyboardButton(text=f"🔥 {label}", callback_data=f"pq:{idx}")])
+
+    rows.append(
         [
             InlineKeyboardButton(text="📅 فیلتر سال", callback_data="menu:year"),
             InlineKeyboardButton(text="📊 آمار آرشیو", callback_data="menu:stats"),
-        ],
+        ]
+    )
+    rows.append(
         [
+            InlineKeyboardButton(text="🔄 گفتگوی جدید", callback_data="action:new"),
             InlineKeyboardButton(text="📢 کانال @DevTwitter", url="https://t.me/DevTwitter"),
-        ],
-    ]
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _build_year_keyboard(years: list[int], active_year: int | None) -> InlineKeyboardMarkup:
-    """Build dynamic 3-column year filter inline keyboard."""
-    all_label = "✅ همه سال‌ها" if active_year is None else "همه سال‌ها"
+def _build_year_keyboard(years: list[int], active_years: set[int]) -> InlineKeyboardMarkup:
+    """Build dynamic 3-column multi-select year filter inline keyboard with Persian digits."""
+    all_label = "✅ همه سال‌ها" if not active_years else "همه سال‌ها"
     rows: list[list[InlineKeyboardButton]] = [
         [InlineKeyboardButton(text=all_label, callback_data="year:all")]
     ]
     row: list[InlineKeyboardButton] = []
     for yr in sorted(years, reverse=True):
-        label = f"✅ {yr}" if active_year == yr else str(yr)
+        yr_fa = _to_persian_digits(yr)
+        label = f"✅ {yr_fa}" if yr in active_years else yr_fa
         row.append(InlineKeyboardButton(text=label, callback_data=f"year:{yr}"))
         if len(row) == 3:
             rows.append(row)
@@ -157,6 +177,22 @@ async def _fetch_stats() -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to fetch /api/v1/stats: %s", exc)
         return None
+
+
+async def _fetch_popular_questions(limit: int = 3) -> list[dict[str, Any]]:
+    """Fetch top-N most asked questions dynamically from the FastAPI backend."""
+    settings = get_settings()
+    url = f"{settings.backend_api_url.rstrip('/')}/api/v1/popular-questions"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url, params={"limit": limit})
+            resp.raise_for_status()
+            items = resp.json().get("questions") or []
+            if items:
+                return items[:limit]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to fetch /api/v1/popular-questions: %s", exc)
+    return _DEFAULT_POPULAR_QUESTIONS[:limit]
 
 
 async def _reset_backend_session(chat_id: int) -> bool:
@@ -232,8 +268,13 @@ async def _safe_edit_html(
 
 @router.message(Command("start"))
 async def cmd_start(message: Message) -> None:
-    """Rich welcome card with @DevTwitter attribution and quick-start sample questions."""
-    stats = await _fetch_stats()
+    """Rich welcome card with @DevTwitter attribution and dynamic top-3 popular questions."""
+    stats, popular = await asyncio.gather(
+        _fetch_stats(),
+        _fetch_popular_questions(limit=3),
+    )
+    _chat_suggested_questions[message.chat.id] = [str(item["query"]) for item in popular]
+
     total_posts = int(stats.get("total_posts", 0) or 0) if stats else 0
     archive_line = (
         f"📚 آرشیو فعال: <b>{format_persian_int(total_posts)} پست</b> از کانال @DevTwitter\n"
@@ -244,14 +285,14 @@ async def cmd_start(message: Message) -> None:
         "سلام! 👋 به دستیار هوشمند <b>DevTwitter AI</b> خوش آمدید.\n\n"
         f"{archive_line}"
         "<blockquote>من پرسش‌های برنامه‌نویسی و فنی شما را بر پایهٔ آرشیو کانال "
-        "<b>@DevTwitter</b> (<code>DevTwitter/devtwitter-data</code>) جستجو می‌کنم و پاسخ‌ها را همراه با استناد مستقیم به پست‌های اصلی ارائه می‌دهم.</blockquote>\n\n"
-        "💡 همین الان یکی از نمونه‌های زیر را امتحان کنید یا سؤال خودتان را بنویسید:"
+        "<b>@DevTwitter</b> جستجو می‌کنم و پاسخ‌ها را با استناد مستقیم به پست‌های اصلی ارائه می‌دهم.</blockquote>\n\n"
+        "🔥 <b>پرتکرارترین پرسش‌های کاربران</b> (یا سؤال خودتان را بنویسید):"
     )
     await _safe_send_html(
         message.bot,
         message.chat.id,
         text,
-        reply_markup=_build_start_keyboard(),
+        reply_markup=_build_start_keyboard(popular),
     )
 
 
@@ -308,7 +349,7 @@ async def cmd_new(message: Message) -> None:
 
 @router.message(Command("year"))
 async def cmd_year(message: Message) -> None:
-    """Set/clear year filter directly or display dynamic inline year menu."""
+    """Set/clear multi-year filter directly or display dynamic inline multi-select year menu."""
     raw = (message.text or "").split(maxsplit=1)
     if len(raw) >= 2:
         arg = normalize_persian_display(raw[1].strip().lower())
@@ -321,32 +362,34 @@ async def cmd_year(message: Message) -> None:
             )
             return
 
-        if arg.isdigit() and 2015 <= int(arg) <= 2100:
-            year_val = int(arg)
-            _chat_year_filters[message.chat.id] = year_val
+        tokens = [t.strip() for t in arg.replace("،", " ").replace(",", " ").split() if t.strip()]
+        parsed_years = {int(t) for t in tokens if t.isdigit() and 2015 <= int(t) <= 2100}
+        if parsed_years and len(parsed_years) == len(tokens):
+            _chat_year_filters[message.chat.id] = parsed_years
+            summary = _format_years_summary(parsed_years)
             await _safe_send_html(
                 message.bot,
                 message.chat.id,
-                f"✅ فیلتر سال روی <b>{year_val}</b> تنظیم شد.",
+                f"✅ فیلتر سال روی <b>{summary}</b> تنظیم شد.",
             )
             return
 
         await _safe_send_html(
             message.bot,
             message.chat.id,
-            "⚠️ فرمت سال معتبر نیست. مثال: <code>/year 2024</code> یا <code>/year all</code>",
+            "⚠️ فرمت سال معتبر نیست. مثال: <code>/year 2024 2025</code> یا <code>/year all</code>",
         )
         return
 
     stats = await _fetch_stats()
     years = [int(y["year"]) for y in (stats.get("years") or []) if y.get("year")] if stats else []
-    active = _chat_year_filters.get(message.chat.id)
-    status = f"سال <b>{active}</b>" if active else "<b>همه سال‌ها</b>"
+    active_years = _chat_year_filters.get(message.chat.id, set())
+    summary = _format_years_summary(active_years)
     await _safe_send_html(
         message.bot,
         message.chat.id,
-        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: {status}\n\nیک سال را انتخاب کنید:",
-        reply_markup=_build_year_keyboard(years, active),
+        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: <b>{summary}</b>\n\nروی هر سال بزنید تا اضافه یا حذف شود:",
+        reply_markup=_build_year_keyboard(years, active_years),
     )
 
 
@@ -412,25 +455,25 @@ async def cmd_sync(message: Message) -> None:
 
 @router.callback_query(F.data == "menu:year")
 async def cb_menu_year(callback: CallbackQuery) -> None:
-    """Show dynamic year filter keyboard."""
+    """Show dynamic multi-select year filter keyboard."""
     await callback.answer()
     if callback.message is None:
         return
     stats = await _fetch_stats()
     years = [int(y["year"]) for y in (stats.get("years") or []) if y.get("year")] if stats else []
-    active = _chat_year_filters.get(callback.message.chat.id)
-    status = f"سال <b>{active}</b>" if active else "<b>همه سال‌ها</b>"
+    active_years = _chat_year_filters.get(callback.message.chat.id, set())
+    summary = _format_years_summary(active_years)
     await _safe_send_html(
         callback.bot,
         callback.message.chat.id,
-        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: {status}\n\nیک سال را انتخاب کنید:",
-        reply_markup=_build_year_keyboard(years, active),
+        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: <b>{summary}</b>\n\nروی هر سال بزنید تا اضافه یا حذف شود:",
+        reply_markup=_build_year_keyboard(years, active_years),
     )
 
 
 @router.callback_query(F.data.startswith("year:"))
 async def cb_select_year(callback: CallbackQuery) -> None:
-    """Update active year filter and edit inline keyboard in place."""
+    """Toggle a year in multi-select filter and edit inline keyboard in place."""
     if callback.message is None or callback.data is None:
         await callback.answer()
         return
@@ -439,27 +482,35 @@ async def cb_select_year(callback: CallbackQuery) -> None:
     val = callback.data.split(":", 1)[1]
     if val == "all":
         _chat_year_filters.pop(chat_id, None)
-        active: int | None = None
-        toast = "فیلتر سال روی همه سال‌ها قرار گرفت"
+        active_years: set[int] = set()
     elif val.isdigit():
-        active = int(val)
-        _chat_year_filters[chat_id] = active
-        toast = f"فیلتر سال روی {active} تنظیم شد"
+        yr = int(val)
+        current = set(_chat_year_filters.get(chat_id, set()))
+        if yr in current:
+            current.remove(yr)
+        else:
+            current.add(yr)
+        if current:
+            _chat_year_filters[chat_id] = current
+        else:
+            _chat_year_filters.pop(chat_id, None)
+        active_years = current
     else:
         await callback.answer("مقدار نامعتبر")
         return
 
     stats = await _fetch_stats()
     years = [int(y["year"]) for y in (stats.get("years") or []) if y.get("year")] if stats else []
-    if active and active not in years:
-        years.append(active)
-    status = f"سال <b>{active}</b>" if active else "<b>همه سال‌ها</b>"
+    for yr in active_years:
+        if yr not in years:
+            years.append(yr)
+    summary = _format_years_summary(active_years)
     await _safe_edit_html(
         callback.message,
-        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: {status}\n\nیک سال را انتخاب کنید:",
-        reply_markup=_build_year_keyboard(years, active),
+        f"📅 <b>فیلتر سال جستجو</b>\nوضعیت فعلی: <b>{summary}</b>\n\nروی هر سال بزنید تا اضافه یا حذف شود:",
+        reply_markup=_build_year_keyboard(years, active_years),
     )
-    await callback.answer(toast)
+    await callback.answer(f"فیلتر: {summary}")
 
 
 @router.callback_query(F.data == "menu:stats")
@@ -500,26 +551,37 @@ async def cb_action_new(callback: CallbackQuery) -> None:
         await callback.answer("خطا در پاک‌سازی گفتگو", show_alert=True)
 
 
-@router.callback_query(F.data.startswith("q:"))
-async def cb_sample_question(callback: CallbackQuery) -> None:
-    """Run one of the welcome sample questions."""
+@router.callback_query(F.data.startswith("pq:"))
+async def cb_popular_question(callback: CallbackQuery) -> None:
+    """Run one of the dynamic top-3 popular questions."""
     if callback.message is None or callback.data is None:
         await callback.answer()
         return
-    key = callback.data.split(":", 1)[1]
-    item = _SAMPLE_QUESTIONS.get(key)
-    if not item:
+    idx_str = callback.data.split(":", 1)[1]
+    if not idx_str.isdigit():
+        await callback.answer("پرسش یافت نشد")
+        return
+    idx = int(idx_str)
+
+    chat_id = callback.message.chat.id
+    cached = _chat_suggested_questions.get(chat_id)
+    if not cached:
+        popular = await _fetch_popular_questions(limit=3)
+        cached = [str(item["query"]) for item in popular]
+        _chat_suggested_questions[chat_id] = cached
+
+    if idx < 0 or idx >= len(cached):
         await callback.answer("پرسش یافت نشد")
         return
 
-    _, question = item
+    question = cached[idx]
     await callback.answer("در حال پرسش...")
     await _safe_send_html(
         callback.bot,
-        callback.message.chat.id,
+        chat_id,
         f"💬 <b>پرسش انتخاب‌شده:</b>\n<i>{html.escape(question)}</i>",
     )
-    await _stream_answer(callback.bot, callback.message.chat.id, question)
+    await _stream_answer(callback.bot, chat_id, question)
 
 
 async def _stream_answer(bot: Bot, chat_id: int, query: str) -> None:
@@ -532,13 +594,13 @@ async def _stream_answer(bot: Bot, chat_id: int, query: str) -> None:
 
     settings = get_settings()
     url = f"{settings.backend_api_url.rstrip('/')}/api/v1/chat/stream"
-    year_filter = _chat_year_filters.get(chat_id)
+    active_years = _chat_year_filters.get(chat_id, set())
     payload: dict[str, Any] = {
         "query": query,
         "session_id": f"tg_{chat_id}",
     }
-    if year_filter is not None:
-        payload["filters"] = {"year": year_filter}
+    if active_years:
+        payload["filters"] = {"years": sorted(active_years)}
 
     headers: dict[str, str] = {}
     if settings.bot_internal_secret:
@@ -625,9 +687,9 @@ async def _stream_answer(bot: Bot, chat_id: int, query: str) -> None:
     }
     rendered_html = markdown_to_telegram_html(answer, source_urls=source_urls)
 
-    footer_parts = [f"⚡ {elapsed_sec:.1f} ثانیه"]
-    if year_filter is not None:
-        footer_parts.append(f"📅 فیلتر: {year_filter}")
+    footer_parts = [f"⚡ {_to_persian_digits(f'{elapsed_sec:.1f}')} ثانیه"]
+    if active_years:
+        footer_parts.append(f"📅 فیلتر: {_format_years_summary(active_years)}")
     footer_html = "\n\n<i>" + " · ".join(footer_parts) + "</i>"
 
     chunks = _split_message(rendered_html, limit=MAX_TELEGRAM_MSG_LEN - len(footer_html))

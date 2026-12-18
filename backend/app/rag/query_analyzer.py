@@ -30,6 +30,7 @@ class QueryAnalysis(BaseModel):
     persian_query: str
     english_query: str
     year: int | None = None
+    years: list[int] = Field(default_factory=list)
     content_types: list[str] = Field(default_factory=list)
 
 
@@ -44,6 +45,7 @@ class QueryAnalyzer:
         query: str,
         history: list[dict[str, str]],
         explicit_year: int | None = None,
+        explicit_years: list[int] | None = None,
         explicit_content_types: list[str] | None = None,
     ) -> QueryAnalysis:
         """Analyze query in one structured LLM call, respecting explicit UI filters."""
@@ -70,7 +72,15 @@ class QueryAnalyzer:
         english_q = str(raw.get("english_query") or standalone).strip() or standalone
 
         parsed_year = raw.get("year")
-        year_val = explicit_year if explicit_year is not None else (int(parsed_year) if isinstance(parsed_year, int) else None)
+        if explicit_years:
+            years_val = sorted({int(y) for y in explicit_years})
+        elif explicit_year is not None:
+            years_val = [int(explicit_year)]
+        elif isinstance(parsed_year, int):
+            years_val = [int(parsed_year)]
+        else:
+            years_val = []
+        year_val = years_val[0] if len(years_val) == 1 else None
 
         raw_types = raw.get("content_types") or []
         valid_types = [t for t in raw_types if isinstance(t, str)] if isinstance(raw_types, list) else []
@@ -82,5 +92,6 @@ class QueryAnalyzer:
             persian_query=persian_q,
             english_query=english_q,
             year=year_val,
+            years=years_val,
             content_types=ctypes,
         )

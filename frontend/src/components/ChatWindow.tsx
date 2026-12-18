@@ -75,6 +75,7 @@ export function ChatWindow() {
 
   const [filters, setFilters] = useState<ChatFilters>({
     year: null,
+    years: [],
     content_types: [],
   });
   const [stats, setStats] = useState<ArchiveStats | null>(null);
@@ -311,6 +312,7 @@ export function ChatWindow() {
 
     const appliedFilters: ChatFilters = {
       year: filters.year ?? null,
+      years: [...(filters.years ?? [])],
       content_types: [...(filters.content_types ?? [])],
     };
 

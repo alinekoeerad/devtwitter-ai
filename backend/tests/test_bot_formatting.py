@@ -1,7 +1,13 @@
-"""Tests for Telegram bot HTML formatting, stats card rendering, and inline keyboards."""
+"""Tests for Telegram bot HTML formatting, popular questions, stats card, and keyboards."""
 
+from app.api.routes_posts import _extract_popular_questions
 from app.bot.formatting import format_persian_int, markdown_to_telegram_html, render_stats_card
-from app.bot.handlers import _build_sources_keyboard, _build_year_keyboard
+from app.bot.handlers import (
+    _build_sources_keyboard,
+    _build_start_keyboard,
+    _build_year_keyboard,
+    _format_years_summary,
+)
 
 
 def test_format_persian_int():
@@ -33,6 +39,25 @@ def test_markdown_to_telegram_html_elements_and_citations():
     ) in out
 
 
+def test_extract_popular_questions_ranks_and_filters():
+    raw = [
+        "سلام، خوبی؟",
+        "همین‌ها رو در یک جدول مقایسه خلاصه کن",
+        "یه ابزار دیگه هم تو کانال هست؟",
+        "ابزارهای جایگزین Postman که در کانال معرفی شده چیست؟",
+        "ابزارهای جایگزین Postman که در کانال معرفی شده چیست",
+        "ابزارهای مانیتورینگ Docker در کانال چیست؟",
+        "ابزارهای مانیتورینگ Docker در کانال چیست؟",
+        "ابزارهای مانیتورینگ Docker در کانال چیست؟",
+    ]
+    top = _extract_popular_questions(raw, limit=3)
+    assert len(top) == 3
+    assert "Docker" in top[0]["query"]
+    assert top[0]["count"] == 3
+    assert "Postman" in top[1]["query"]
+    assert top[1]["count"] == 2
+
+
 def test_render_stats_card_and_keyboards():
     card = render_stats_card(
         {
@@ -58,9 +83,25 @@ def test_render_stats_card_and_keyboards():
     )
     assert len(src_kb.inline_keyboard) == 2
     assert len(src_kb.inline_keyboard[0]) == 2
-    assert src_kb.inline_keyboard[0][0].text == "📌 #9590 · 2025"
+    assert src_kb.inline_keyboard[0][0].text == "📌 #9590 · ۲۰۲۵"
     assert src_kb.inline_keyboard[1][0].callback_data == "action:new"
 
-    yr_kb = _build_year_keyboard([2023, 2024, 2025], active_year=2024)
+    yr_kb = _build_year_keyboard([2023, 2024, 2025], active_years={2024, 2025})
     assert yr_kb.inline_keyboard[0][0].text == "همه سال‌ها"
-    assert any(btn.text == "✅ 2024" for btn in yr_kb.inline_keyboard[1])
+    assert any(btn.text == "✅ ۲۰۲۴" for btn in yr_kb.inline_keyboard[1])
+    assert any(btn.text == "✅ ۲۰۲۵" for btn in yr_kb.inline_keyboard[1])
+    assert _format_years_summary({2023, 2024, 2025}) == "۲۰۲۳ تا ۲۰۲۵"
+    assert _format_years_summary({2021, 2025}) == "۲۰۲۵، ۲۰۲۱"
+
+    start_kb = _build_start_keyboard(
+        [
+            {"query": "q1", "label": "سوال اول", "count": 5},
+            {"query": "q2", "label": "سوال دوم", "count": 4},
+            {"query": "q3", "label": "سوال سوم", "count": 3},
+        ]
+    )
+    assert len(start_kb.inline_keyboard) == 5
+    assert len(start_kb.inline_keyboard[0]) == 1
+    assert start_kb.inline_keyboard[0][0].callback_data == "pq:0"
+    assert len(start_kb.inline_keyboard[3]) == 2
+    assert len(start_kb.inline_keyboard[4]) == 2

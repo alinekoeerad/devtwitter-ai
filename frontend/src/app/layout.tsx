@@ -18,6 +18,10 @@ export const metadata: Metadata = {
   title: "DevTwitter AI | دستیار هوشمند آرشیو دو توییتر",
   description:
     "جستجوی هوشمند و پرسش‌وپاسخ مبتنی بر RAG روی آرشیو کانال تلگرامی DevTwitter | توییت برنامه نویسی",
+  icons: {
+    icon: "/images/devtwitter-logo.jpg",
+    apple: "/images/devtwitter-logo.jpg",
+  },
 };
 
 export default function RootLayout({

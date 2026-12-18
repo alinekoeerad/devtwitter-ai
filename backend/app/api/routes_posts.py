@@ -1,11 +1,14 @@
-"""Post detail and dynamic archive statistics endpoints."""
+"""Post detail, popular questions, and dynamic archive statistics endpoints."""
 
+import re
+from collections import Counter
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import func, select
 
-from app.db.sqlite import PostModel, SyncStateModel
+from app.db.sqlite import ChatMessageModel, PostModel, SyncStateModel
+from app.utils.persian import normalize_persian_display
 
 router = APIRouter(prefix="/api/v1", tags=["posts"])
 
@@ -88,3 +91,89 @@ async def get_stats(request: Request) -> dict[str, Any]:
         "content_types": type_counts,
         "last_sync_at": last_sync.isoformat() if last_sync else None,
     }
+
+
+_SKIP_POPULAR_PREFIXES = (
+    "سلام",
+    "خوبی",
+    "ممنون",
+    "مرسی",
+    "همین‌ها",
+    "همین ها",
+    "یه ابزار",
+    "یه جایگزین",
+    "یه مثال",
+    "پست شماره",
+    "دستور پخت",
+)
+
+_FALLBACK_POPULAR_QUESTIONS = [
+    "ابزارهای سبک برای مانیتورینگ کانتینرهای Docker در کانال چیست؟",
+    "ابزارهای جایگزین Postman که در کانال معرفی شده چیست؟",
+    "نکات مهم بهینه‌سازی Vite و ابزارهای بیلد جاوااسکریپت در کانال چیست؟",
+]
+
+
+def _short_button_label(text: str, max_len: int = 42) -> str:
+    clean = re.sub(r"\s+", " ", text).strip()
+    if len(clean) <= max_len:
+        return clean
+    cut = clean.rfind(" ", 0, max_len - 1)
+    if cut <= 12:
+        cut = max_len - 1
+    return clean[:cut].rstrip(" ،,") + "…"
+
+
+def _extract_popular_questions(raw_queries: list[str], limit: int = 3) -> list[dict[str, Any]]:
+    """Aggregate and rank top real user questions while filtering chitchat and vague follow-ups."""
+    counts: Counter[str] = Counter()
+    display_by_key: dict[str, str] = {}
+
+    for raw in raw_queries:
+        text = re.sub(r"\s+", " ", (raw or "").strip())
+        if len(text) < 12 or len(text) > 160 or text.startswith("/"):
+            continue
+        norm = normalize_persian_display(text).lower()
+        if any(norm.startswith(prefix) for prefix in _SKIP_POPULAR_PREFIXES):
+            continue
+        key = norm.rstrip("؟?!.، ")
+        if not key:
+            continue
+        counts[key] += 1
+        if key not in display_by_key or len(text) < len(display_by_key[key]):
+            display_by_key[key] = text
+
+    results: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for key, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], -len(display_by_key[kv[0]]))):
+        q = display_by_key[key]
+        results.append({"query": q, "label": _short_button_label(q), "count": cnt})
+        seen_keys.add(key)
+        if len(results) >= limit:
+            break
+
+    for fallback in _FALLBACK_POPULAR_QUESTIONS:
+        if len(results) >= limit:
+            break
+        fb_key = normalize_persian_display(fallback).lower().rstrip("؟?!.، ")
+        if fb_key not in seen_keys:
+            results.append({"query": fallback, "label": _short_button_label(fallback), "count": 0})
+            seen_keys.add(fb_key)
+
+    return results[:limit]
+
+
+@router.get("/popular-questions")
+async def get_popular_questions(
+    request: Request,
+    limit: int = Query(default=3, ge=1, le=10),
+) -> dict[str, Any]:
+    """Return the most frequently asked real user questions from chat history."""
+    async with request.app.state.session_maker() as db:
+        rows = (
+            await db.execute(
+                select(ChatMessageModel.content).where(ChatMessageModel.role == "user")
+            )
+        ).scalars().all()
+    items = _extract_popular_questions(list(rows), limit=limit)
+    return {"questions": items}

@@ -70,7 +70,8 @@ class HybridRetriever:
         )
         sparse_vec = sparse_vecs[0]
 
-        query_filter = self._build_filter(analysis.year, analysis.content_types)
+        effective_years = analysis.years or ([analysis.year] if analysis.year is not None else [])
+        query_filter = self._build_filter(effective_years, analysis.content_types)
 
         prefetch = [
             models.Prefetch(query=dv, using="dense", limit=25, filter=query_filter)
@@ -148,10 +149,12 @@ class HybridRetriever:
         )
 
     @staticmethod
-    def _build_filter(year: int | None, content_types: list[str]) -> models.Filter | None:
+    def _build_filter(years: list[int], content_types: list[str]) -> models.Filter | None:
         must: list[models.Condition] = []
-        if year is not None:
-            must.append(models.FieldCondition(key="year", match=models.MatchValue(value=year)))
+        if len(years) == 1:
+            must.append(models.FieldCondition(key="year", match=models.MatchValue(value=years[0])))
+        elif len(years) > 1:
+            must.append(models.FieldCondition(key="year", match=models.MatchAny(any=years)))
         if content_types:
             must.append(models.FieldCondition(key="content_types", match=models.MatchAny(any=content_types)))
         return models.Filter(must=must) if must else None

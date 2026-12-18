@@ -28,7 +28,17 @@ class ChatFilters(BaseModel):
     """Optional explicit search filters from Web UI or Bot."""
 
     year: int | None = None
+    years: list[int] = Field(default_factory=list)
     content_types: list[str] = Field(default_factory=list)
+
+
+def _resolve_explicit_years(filters: ChatFilters | None) -> list[int]:
+    if not filters:
+        return []
+    merged: set[int] = {int(y) for y in (filters.years or []) if isinstance(y, int)}
+    if filters.year is not None:
+        merged.add(int(filters.year))
+    return sorted(merged)
 
 
 class ChatRequest(BaseModel):
@@ -223,6 +233,7 @@ async def chat_sync(
             query=body.query,
             history=history,
             explicit_year=body.filters.year if body.filters else None,
+            explicit_years=_resolve_explicit_years(body.filters),
             explicit_content_types=body.filters.content_types if body.filters else None,
         )
         qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)
@@ -327,6 +338,7 @@ async def chat_stream(
             query=body.query,
             history=history,
             explicit_year=body.filters.year if body.filters else None,
+            explicit_years=_resolve_explicit_years(body.filters),
             explicit_content_types=body.filters.content_types if body.filters else None,
         )
         qa_ms = round((time.perf_counter() - t_qa) * 1000, 1)

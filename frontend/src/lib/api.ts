@@ -93,6 +93,7 @@ export interface ArchiveStats {
 
 export interface ChatFilters {
   year?: number | null;
+  years?: number[];
   content_types?: string[];
 }
 
@@ -414,6 +415,7 @@ export async function streamChat(
         session_id: sessionId || undefined,
         filters: {
           year: filters.year ?? null,
+          years: filters.years ?? [],
           content_types: filters.content_types ?? [],
         },
       }),
