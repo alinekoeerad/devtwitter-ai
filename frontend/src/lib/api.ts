@@ -91,6 +91,12 @@ export interface ArchiveStats {
   last_sync_at: string | null;
 }
 
+export interface PopularQuestionItem {
+  query: string;
+  label: string;
+  count: number;
+}
+
 export interface ChatFilters {
   year?: number | null;
   years?: number[];
@@ -318,6 +324,17 @@ export async function fetchArchiveStats(): Promise<ArchiveStats> {
     throw new Error(`Stats fetch failed: ${res.status}`);
   }
   return res.json();
+}
+
+export async function fetchPopularQuestions(limit = 3): Promise<PopularQuestionItem[]> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/popular-questions?limit=${limit}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Popular questions fetch failed: ${res.status}`);
+  }
+  const data = await res.json();
+  return Array.isArray(data?.questions) ? data.questions : [];
 }
 
 export async function fetchQuotaStatus(opts?: {

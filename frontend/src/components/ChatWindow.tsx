@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowLeft,
   Download,
+  Flame,
   KeyRound,
   Moon,
   PanelRight,
@@ -17,6 +18,7 @@ import {
   type ChatFilters,
   type ChatMessageItem,
   type KeyStorageMode,
+  type PopularQuestionItem,
   type QuotaStatus,
   type SourceItem,
   type StoredSessionSummary,
@@ -25,6 +27,7 @@ import {
   deleteStoredSession,
   exportChatToMarkdown,
   fetchArchiveStats,
+  fetchPopularQuestions,
   fetchQuotaStatus,
   getOrCreateSessionId,
   loadAuthSettings,
@@ -47,16 +50,21 @@ import { FilterSidebar } from "./FilterSidebar";
 import { MessageBubble } from "./MessageBubble";
 import { PostInspectorDrawer } from "./PostInspectorDrawer";
 
-const STARTER_PROMPTS = [
+const FALLBACK_POPULAR_QUESTIONS: PopularQuestionItem[] = [
   {
-    title: "ابزارهای مانیتورینگ Docker",
-    subtitle: "معرفی ابزارهای سبک برای مشاهده لاگ و مصرف منابع کانتینرها",
-    query: "چه ابزارهایی برای مانیتورینگ سبک کانتینرهای Docker در کانال معرفی شده؟",
+    query: "ابزارهای سبک برای مانیتورینگ کانتینرهای Docker در کانال چیست؟",
+    label: "ابزارهای سبک مانیتورینگ Docker",
+    count: 0,
   },
   {
-    title: "نکات بهینه‌سازی Vite و بیلد",
-    subtitle: "خلاصه تجربیات و ابزارهای سریع جاوااسکریپت در آرشیو",
-    query: "خلاصه نکات مهم Vite و ابزارهای بیلد جاوااسکریپت در کانال چیست؟",
+    query: "ابزارهای جایگزین Postman که در کانال معرفی شده چیست؟",
+    label: "ابزارهای جایگزین Postman در کانال",
+    count: 0,
+  },
+  {
+    query: "نکات مهم بهینه‌سازی Vite و ابزارهای بیلد جاوااسکریپت در کانال چیست؟",
+    label: "نکات بهینه‌سازی Vite و ابزارهای بیلد",
+    count: 0,
   },
 ];
 
@@ -79,6 +87,9 @@ export function ChatWindow() {
     content_types: [],
   });
   const [stats, setStats] = useState<ArchiveStats | null>(null);
+  const [popularQuestions, setPopularQuestions] = useState<PopularQuestionItem[]>(
+    FALLBACK_POPULAR_QUESTIONS
+  );
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
 
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -127,6 +138,11 @@ export function ChatWindow() {
     setOwnerKey(auth.ownerKey);
 
     fetchArchiveStats().then(setStats).catch(() => {});
+    fetchPopularQuestions(3)
+      .then((items) => {
+        if (items.length > 0) setPopularQuestions(items);
+      })
+      .catch(() => {});
     fetchQuotaStatus({
       geminiApiKey: auth.geminiApiKey,
       ownerKey: auth.ownerKey,
@@ -683,18 +699,31 @@ export function ChatWindow() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                {STARTER_PROMPTS.map((item) => (
-                  <button
-                    key={item.title}
-                    type="button"
-                    onClick={() => handleSend(item.query)}
-                    className="glass-panel hover:border-[var(--accent-border)] rounded-xl p-3.5 text-right space-y-1 transition"
-                  >
-                    <div className="text-xs font-semibold text-main">{item.title}</div>
-                    <div className="text-[11px] text-muted leading-relaxed">{item.subtitle}</div>
-                  </button>
-                ))}
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted px-1">
+                  <Flame className="w-3.5 h-3.5 text-accent" />
+                  <span>پرتکرارترین پرسش‌های کاربران</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {popularQuestions.map((item) => (
+                    <button
+                      key={item.query}
+                      type="button"
+                      title={item.query}
+                      onClick={() => handleSend(item.query)}
+                      className="glass-panel hover:border-[var(--accent-border)] rounded-xl p-3 text-right flex flex-col justify-between gap-2 transition group"
+                    >
+                      <div className="text-xs font-medium text-main leading-relaxed line-clamp-2 group-hover:text-accent transition-colors">
+                        {item.label}
+                      </div>
+                      {item.count > 0 && (
+                        <div className="text-[10.5px] text-muted">
+                          {item.count.toLocaleString("fa-IR")} بار پرسیده شده
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </section>
