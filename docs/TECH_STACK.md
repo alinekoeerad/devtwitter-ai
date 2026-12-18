@@ -16,14 +16,14 @@
 
 ## 1. Approved Technology Stack
 
-### Backend & Ingestion Worker (Python 3.11+)
+### Backend & Ingestion Worker (Python 3.11+; Docker/CI: 3.12)
 
 | Layer | Technology | Role & Notes |
 | :--- | :--- | :--- |
 | **Web Framework** | FastAPI + Uvicorn | Async-first REST + SSE streaming backend |
-| **Rate Limiting** | `slowapi` | Per-IP / per-session rate limiting on `/api/v1/chat*` (`CHAT_RATE_LIMIT`) |
+| **Rate Limiting** | `slowapi` | Per-IP rate limiting on `/api/v1/chat*` (`CHAT_RATE_LIMIT`) |
 | **LLM & Multimodal (Online)** | `google-genai` (`gemini-2.5-flash` primary + `gemini-3.5-flash-lite` fast routing) + OpenAI-compatible SDK (`openai`) | `gemini-3.5-flash-lite` with `404` fallback & `ThinkingConfig(thinking_budget=0)` on 2.5 JSON; supports Groq / OpenRouter `:free` & Groq Whisper (`whisper-large-v3-turbo`) |
-| **Offline GPU Backfill (Optional)** | `faster-whisper` (`large-v3-turbo`) + `Qwen2.5-VL-7B-Instruct` (4-bit) + `ffmpeg` | Standalone Kaggle/Colab GPU worker (`scripts/offline_media_worker.py`) exchanging JSONL via `scripts/media_cache_io.py` |
+| **Offline GPU Backfill (Optional)** | `faster-whisper` (`large-v3-turbo`) + `Qwen2.5-VL-7B-Instruct` (4-bit) + `ffmpeg` | Standalone Kaggle/Colab GPU worker (`scripts/offline_media_worker.py` & `notebooks/colab_offline_media_gpu.ipynb`) exchanging JSONL via `scripts/media_cache_io.py` |
 | **Embeddings (Zero-Cost Local)** | `fastembed` (`intfloat/multilingual-e5-large`, 1024-dim) + `Qdrant/bm25` | Local CPU Dense (`passage_embed` / `query_embed`) + Sparse BM25 over Persian-normalized text (excluding contextual header) |
 | **Reranking** | Jina (`jina-reranker-v2-base-multilingual`) / Cohere (`rerank-v3.5`) | Pinned cross-encoder versions with per-reranker thresholds (`JINA_MIN_SCORE`, `COHERE_MIN_SCORE`); LLM `can_answer: bool` fallback |
 | **Vector Database** | Qdrant (`qdrant-client`) | `QDRANT_MODE=server` (`http://qdrant:6333`), collection `devtwitter_multilingual_e5_large`, deterministic `uuid5` point IDs |
@@ -36,15 +36,15 @@
 
 | Layer | Technology | Role & Notes |
 | :--- | :--- | :--- |
-| **Framework** | Next.js 15 (App Router, Docker port `3010:3000`) + React 19 + TypeScript | Strictly typed RTL web app (`UUIDv4` `session_id`, dynamic multi-year `FilterBar`, live `/api/v1/popular-questions`, BYOK `ApiSettingsModal`) |
-| **Styling & Icons** | Tailwind CSS + `lucide-react` | Obsidian Glass Dark & Eye-Comfort Warm Stone Light themes + clean badges |
-| **Markdown & Code** | `react-markdown` + `remark-gfm` + `rehype-highlight` | Per-block `dir="auto"`; **blocks arbitrary remote `<img>` tags** (allows only `https://media.dvtw.ir/` or disables remote images) |
+| **Framework** | Next.js 15.2 (`output: "standalone"`, App Router; local dev/Docker port `3010:3000`) + React 19 + TypeScript 5.7 | Strictly typed RTL web app (`UUIDv4` `session_id`, dynamic multi-year `FilterBar`, live `/api/v1/popular-questions`, BYOK `ApiSettingsModal`) |
+| **Styling & Icons** | Tailwind CSS 3.4 + `lucide-react` 0.469 | Dark (`Logo Graphite`) & Light (`Warm Soft Paper`) themes + clean badges |
+| **Markdown & Code** | `react-markdown` 9 + `remark-gfm` 4 + `rehype-highlight` 7 + `highlight.js` 11.10.0 | Per-block `dir="auto"`; **blocks arbitrary remote `<img>` tags** (allows only `https://media.dvtw.ir/`) |
 | **Typography & Brand** | `Vazirmatn` + `JetBrains Mono` + `devtwitter-logo.jpg` / `devtwitter-logo-light.jpg` | Theme-matched Dark/Light logos, browser favicon, & dedicated `@DevTwitter` attribution |
 
 > [!WARNING]
 > **Concurrency & Storage Discipline:**
 > - **Qdrant:** Use `QDRANT_MODE=server` from Phase 1 via `docker-compose.yml`. `QDRANT_MODE=local` holds a single-process file lock.
-> - **SQLite WAL:** Initialize with `PRAGMA journal_mode=WAL;` and `PRAGMA busy_timeout=5000;` on **local disk storage only** (never NFS/network filesystems). Keep ingestion write transactions short and batched.
+> - **SQLite WAL:** Initialize with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, `PRAGMA foreign_keys=ON;`, and `PRAGMA synchronous=NORMAL;` on **local disk storage only** (never NFS/network filesystems). Keep ingestion write transactions short and batched.
 > - **Telegram Bot:** Always call FastAPI over HTTP (`BACKEND_API_URL`) with `X-Bot-Secret`; never open local Qdrant/SQLite files directly.
 
 ---
@@ -60,7 +60,8 @@ devtwitter-ai/
 │   └── ci.yml                         # Automated pytest + Next.js build CI
 ├── AGENTS.md                          # Concise operational rules for AI coding agents
 ├── notebooks/
-│   └── colab_full_backfill.ipynb      # Zero-cost 6-year Colab T4 GPU backfill + Drive checkpoint
+│   ├── colab_full_backfill.ipynb      # Zero-cost 6-year Colab T4 GPU backfill + Drive checkpoint
+│   └── colab_offline_media_gpu.ipynb  # Colab/Kaggle T4 GPU notebook running offline_media_worker.py
 ├── docs/                              # Single source of truth project specifications
 │   ├── PRD.md
 │   ├── DATA_SCHEMA.md
@@ -88,11 +89,13 @@ devtwitter-ai/
 │   │   │   ├── sqlite.py              # SQLAlchemy models (WAL mode + DailyQuotaModel)
 │   │   │   └── qdrant.py              # Qdrant hybrid collection, uuid5 IDs & stale delete
 │   │   ├── ingestion/
+│   │   │   ├── schemas.py             # EnrichedPost Pydantic v2 schema
+│   │   │   ├── chunking.py            # Post-to-Chunk Hierarchy, deterministic uuid5 & contextual header
 │   │   │   ├── github_sync.py         # Fetches JSON list & diffs new/edited messages
 │   │   │   ├── text_parser.py         # Normalizes Telegram text & text_entities
 │   │   │   ├── web_extractor.py       # Crawls URLs (follow_redirects=False), GitHub, YouTube
 │   │   │   ├── media_extractor.py     # Smart-filtered Vision, Audio/Whisper, Video (ffmpeg), PDF, ZIP
-│   │   │   └── pipeline.py            # Orchestrates extraction -> SQLite -> Chunking -> Qdrant
+│   │   │   └── pipeline.py            # Orchestrates web & media extractors and BM25 text refresh
 │   │   ├── rag/
 │   │   │   ├── llm_client.py          # Provider-agnostic LLM + BYOK ContextVar + 404 fallback
 │   │   │   ├── query_analyzer.py      # Single-call intent routing, rewrite, filters & FA/EN
@@ -101,7 +104,7 @@ devtwitter-ai/
 │   │   └── bot/
 │   │       ├── bot.py                 # aiogram v3 runner + set_my_commands menu
 │   │       ├── formatting.py          # Markdown -> Telegram HTML, <blockquote> tables & stats
-│   │       └── handlers.py            # /start, /new, /year (multi), /stats, /about, SSE stream
+│   │       └── handlers.py            # /start, /new, /year (multi), /stats, /help, /about, /sync, SSE stream
 │   ├── tests/
 │   │   ├── test_persian.py            # ZWNJ, digits & English identifier unit tests
 │   │   ├── test_security.py           # SSRF redirect-hop & archive safety unit tests
@@ -111,11 +114,11 @@ devtwitter-ai/
 │   │   ├── test_quota_and_byok.py     # Daily quota, BYOK model validation & session delete tests
 │   │   └── test_bot_formatting.py     # Telegram HTML, blockquote tables & popular questions tests
 │   ├── eval/
-│   │   ├── golden_dev.json            # ~25 dev questions for threshold & prompt tuning
-│   │   ├── golden_test.json           # ~25-35 held-out questions (ZWNJ & bilingual pairs)
+│   │   ├── golden_dev.json            # Starter dev set (5 questions; target ~25) for threshold & prompt tuning
+│   │   ├── golden_test.json           # Starter held-out test set (6 questions, ZWNJ & bilingual; target ~25-35)
 │   │   └── run_eval.py                # Recall@5, MRR@5, Faithfulness & CI evaluator
 │   ├── scripts/
-│   │   ├── run_sync.py                # CLI sync (--dry-run inventory, --tiers, --limit)
+│   │   ├── run_sync.py                # CLI sync, chunking, embedding & Qdrant upsert (--dry-run, --years, --tiers, --limit, --verify-query, --web-concurrency, --reindex)
 │   │   ├── restore_from_colab.py      # Restores SQLite DB + Qdrant snapshot from Colab bundle
 │   │   ├── media_cache_io.py          # --export-pending / --import-cache JSONL bridge
 │   │   └── offline_media_worker.py    # Standalone Kaggle/Colab GPU media worker
@@ -125,13 +128,16 @@ devtwitter-ai/
 │   ├── public/images/ (devtwitter-logo.jpg, devtwitter-logo-light.jpg)
 │   ├── src/
 │   │   ├── app/ (layout.tsx, globals.css, page.tsx)
-│   │   ├── components/ (ChatWindow, MessageBubble, FilterBar, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, ChannelAttributionCard, DevTwitterLogo)
+│   │   ├── components/ (ChatWindow, MessageBubble, FilterBar, FilterSidebar, PostInspectorDrawer, ApiSettingsModal, DevTwitterLogo; standalone/unused: ChannelAttributionCard, SourceCard)
 │   │   └── lib/api.ts
+│   ├── .env.local.example
+│   ├── next.config.ts
 │   ├── package.json
 │   └── Dockerfile
 ├── .env.example
 ├── docker-compose.yml
-└── README.md
+├── README.md
+└── README.fa.md
 ```
 
 </details>
@@ -157,13 +163,17 @@ devtwitter-ai/
 | `JINA_MIN_SCORE` | `0.25` | RAG Gate | Abstention threshold for `jina-reranker-v2-base-multilingual` |
 | `COHERE_MIN_SCORE` | `0.35` | RAG Gate | Abstention threshold for Cohere `rerank-v3.5` |
 | `MAX_HISTORY_TURNS` | `8` | Session | Sliding window of server-side `ChatMessage` turns |
-| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | Per-IP daily free chat limit (bypassed by `X-Admin-Key` or user BYOK `X-Gemini-Api-Key`) |
+| `DEFAULT_DAILY_FREE_QUOTA` | `20` | Quota | Per-IP daily free chat limit (bypassed by `X-Admin-Key`, BYOK `X-Gemini-Api-Key`, or `tg_*` + `X-Bot-Secret`) |
 | `FAST_LLM_MODEL` | `gemini-3.5-flash-lite` | LLM | Fast JSON routing/reranking model (falls back to `PRIMARY_LLM_MODEL` on `404`) |
-| `FASTEMBED_HOST_CACHE` | `./data/fastembed_cache` | Embeddings | Linux-compatible Docker bind mount for local ONNX cache |
+| `FASTEMBED_HOST_CACHE` | `./data/fastembed_cache` | Embeddings | Linux-compatible Docker bind mount for local ONNX cache (used in `docker-compose.yml`) |
+| `FASTEMBED_CACHE_PATH` | `/app/fastembed_cache` | Embeddings | In-container fastembed ONNX cache path read by `qdrant.py` |
+| `GITHUB_REPO` | `DevTwitter/devtwitter-data` | Ingestion | Source GitHub repository for yearly Telegram JSON exports |
+| `SQLITE_BATCH_SIZE` | `50` | Database | Batch size for SQLite WAL ingestion commits |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Frontend | Backend FastAPI base URL baked into Next.js client bundle |
 | `TELEGRAM_ADMIN_IDS` | — | Telegram | Comma-separated numeric Telegram user IDs allowed to run `/sync` |
 | `ALLOWED_ORIGINS` | `http://localhost:3010,...` | Security | CORS allowed origins for FastAPI |
 | `BOT_INTERNAL_SECRET` | `change_me_bot_secret` | Security | Shared `X-Bot-Secret` authorizing Telegram Bot `tg_<chat_id>` sessions |
-| `CHAT_RATE_LIMIT` | `20/minute` | Security | `slowapi` per-IP/session limit on `/api/v1/chat*` |
+| `CHAT_RATE_LIMIT` | `20/minute` | Security | `slowapi` per-IP limit on `/api/v1/chat*` |
 | `MAX_DAILY_CHAT_COST_USD` | `5.0` | Cost Control | Daily API spend cap for live query/chat traffic |
 | `MAX_DAILY_INGESTION_COST_USD` | `10.0` | Cost Control | Daily API spend cap for ongoing multimodal ingestion |
 
@@ -215,13 +225,15 @@ ADMIN_API_KEY=change_me_secret_key
 BOT_INTERNAL_SECRET=change_me_bot_secret
 CHAT_RATE_LIMIT=20/minute
 MAX_HISTORY_TURNS=8
+DEFAULT_DAILY_FREE_QUOTA=20
+ALLOWED_ORIGINS=http://localhost:3010,http://127.0.0.1:3010,http://localhost:3000
 
-# Telegram Bot & CORS
+# Telegram Bot
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token
 ENABLE_TELEGRAM_BOT=true
 TELEGRAM_ADMIN_IDS=
-ALLOWED_ORIGINS=http://localhost:3010,http://127.0.0.1:3010,http://localhost:3000
-FASTEMBED_HOST_CACHE=./data/fastembed_cache
+# Docker Compose override (host bind mount):
+# FASTEMBED_HOST_CACHE=./data/fastembed_cache
 
 # RAG Tuning
 REACTION_BOOST_WEIGHT=0.05
@@ -253,5 +265,5 @@ LANGFUSE_HOST=
 3. **E5 & BM25 Parity:** Use `fastembed` `passage_embed` at index time and `query_embed` at query time; pass BM25 text through `utils/persian.py` (ZWNJ -> space, preserving English identifiers) and exclude the contextual header from BM25.
 4. **Deterministic Upsert:** Delete stale Qdrant points for `message_id` before upserting `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` points.
 5. **Security & Cleanup:** Enforce `follow_redirects=False` SSRF redirect-hop validation (`http`/`https` only), Zip Bomb/Path Traversal checks, `react-markdown` remote `<img>` blocking, and immediate Gemini Files API upload deletion.
-6. **Type Safety & Dynamic Discovery:** Strict Pydantic v2 + TypeScript interfaces; discover yearly JSON files and UI year filters dynamically (no hardcoded years).
+6. **Type Safety & Dynamic Discovery:** Strict Pydantic v2 + TypeScript interfaces; discover yearly JSON files from GitHub and UI/Bot year filters from `GET /api/v1/stats` dynamically (no hardcoded years).
 7. **Clean Chat Responses:** Keep channel attribution in the dedicated Web UI card and Telegram `/start` / `/about`, never repeated as boilerplate in every reply.

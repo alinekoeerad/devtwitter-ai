@@ -73,7 +73,7 @@ flowchart TB
     QD <--> RET
     SQL <--> RL
     GEN -->|"HTTP / SSE"| WEB
-    GEN <-->|"HTTP API"| BOT
+    GEN <-->|"HTTP / SSE"| BOT
 ```
 
 </div>
@@ -124,13 +124,13 @@ flowchart LR
 
     REQ["query + session_id (Server SQLite History)"]:::input --> QA["Query Analyzer (1 Call: Intent + Rewrite + Filters + FA/EN)"]:::stage
     QA --> INT{"intent?"}:::decision
-    INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (Whitelist = Prior cited_post_ids)"]:::stage
+    INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (history_only: prior cited_post_ids; chitchat: empty whitelist)"]:::stage
     INT -->|"retrieve (default)"| PN["Local query_embed (E5-Large) + Persian Normalizer (BM25)"]:::stage
     PN --> HYB["Qdrant Hybrid RRF (Dense FA/EN + Sparse BM25, Top 25)"]:::stage
     HYB --> RR["Pinned Reranker (Jina / Cohere / LLM can_answer)"]:::stage
     RR --> GATE{"Passes JINA/COHERE_MIN_SCORE or can_answer?"}:::decision
     GATE -->|"No"| AB["Polite Persian Abstention"]:::abstain
-    GATE -->|"Yes"| BOOST["Apply log1p/Percentile reaction_score Boost + Max 2/Post Dedup"]:::stage
+    GATE -->|"Yes"| BOOST["Apply log1p reaction_score Boost + Max 2/Post Dedup"]:::stage
     BOOST --> LLM["Provider-Agnostic Grounded LLM (Dates + Untrusted Delimiters, SSE)"]:::stage
     HIST --> LLM
     LLM --> SM["Streaming Citation State Machine (Buffer only on [Post # prefix)"]:::safe
@@ -143,8 +143,8 @@ flowchart LR
 
 > [!CAUTION]
 > **کنترل‌های امنیتی، استناد و استریم:**
-> ۱. **گیت امتناع پیش از محبوبیت:** گیت امتناع **پیش از** اعمال بوست `log1p`/`percentile` روی `reaction_score` اجرا می‌شود تا پست‌های محبوب نتوانند امتناع را دور بزنند.
-> ۲. **ماشین حالت استریم ارجاعات:** هرگز `[Post #ID]` تاییدنشده به کلاینت ارسال نمی‌شود. بافر **فقط** وقتی `[` با پیشوند `Post #` همراه باشد فعال می‌شود (بنابراین `arr[0]` تاخیر نمی‌خورد)، شناسه‌ها با Whitelist (شامل `cited_post_ids` نوبت‌های قبل در `history_only`) بررسی و متن **پاکسازی‌شده** در `ChatMessage` ذخیره می‌شود.
+> ۱. **گیت امتناع پیش از محبوبیت:** گیت امتناع **پیش از** اعمال بوست `log1p` روی `reaction_score` (با فرمول `reaction_boost_weight * log1p(reaction_score) / 5.0` و پیش‌فرض `REACTION_BOOST_WEIGHT=0.05`) اجرا می‌شود تا پست‌های محبوب نتوانند امتناع را دور بزنند.
+> ۲. **ماشین حالت استریم ارجاعات:** هرگز `[Post #ID]` تاییدنشده به کلاینت ارسال نمی‌شود. بافر **فقط** وقتی `[` با پیشوند `Post #` همراه باشد فعال می‌شود (بنابراین `arr[0]` تاخیر نمی‌خورد)، شناسه‌ها با Whitelist (شامل `cited_post_ids` نوبت‌های قبل در تمام نوبت‌های غیرِ `chitchat` اعم از `retrieve` و `history_only`) بررسی و متن **پاکسازی‌شده** در `ChatMessage` ذخیره می‌شود.
 > ۳. **آگاهی زمانی و Prompt Injection:** تاریخ پست‌ها به پرامپت Generator ارسال می‌شود تا توصیه‌های قدیمی‌تر با تاریخشان ذکر شوند (*"این توصیه مربوط به سال ۲۰۲۱ است"*)؛ متون وب در تگ‌های untrusted-data ایزوله می‌شوند و کلیشهٔ معرفی کانال در هر پیام تکرار نمی‌شود.
 
 ---
@@ -166,7 +166,7 @@ sequenceDiagram
     participant LLM as LLM Provider (Gemini / OpenAI-Compat)
 
     User->>API: POST /api/v1/chat/stream (query, session_id, filters)
-    API->>SQL: Load sliding window history (MAX_HISTORY_TURNS=8)
+    API->>SQL: Load MAX_HISTORY_TURNS=8 from SQLite (prompts use recent history[-6:])
     SQL-->>API: Prior turns + prior cited_post_ids
     API->>LLM: Single call -> intent, standalone rewrite, filters, FA/EN variants
     LLM-->>API: intent (retrieve | history_only | chitchat)
@@ -201,14 +201,14 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | خلاصهٔ درخواست و پاسخ |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`)؛ `X-Bot-Secret` برای `tg_*`؛ هدرهای اختیاری `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | بدنه: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ answer, sources[], quota, query_metadata }` (تاریخچه و سهمیه از سرور) |
-| `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> استریم توکن‌های SSE تاییدشده + رویداد نهایی `sources`، `quota` و `query_metadata` |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`)؛ `X-Bot-Secret` برای `tg_*`؛ هدرهای اختیاری `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | بدنه: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ session_id, answer, sources[], quota, query_metadata }` (تاریخچه و سهمیه از سرور) |
+| `POST` | `/api/v1/chat/stream` | همانند `/chat` | همان بدنهٔ `/chat` -> رویدادهای نام‌گذاری‌شدهٔ SSE: `event: token` (`{"text"}`)، `event: sources` (`{"session_id", "sources", "quota", "query_metadata"}` با `ttft_ms`)، `event: error` (`{"message"}`) |
 | `GET` | `/api/v1/posts/{message_id}` | Public | دریافت جزئیات کامل `EnrichedPost` به همراه `replies` برای پنل بازرسی پست |
 | `GET` | `/api/v1/popular-questions` | Public | پارامتر `?limit=3` -> دریافت ۳ پرسش پرتکرار واقعی کاربران از `ChatMessageModel` در SQLite |
-| `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key` | وضعیت سهمیهٔ رایگان روزانه سمت سرور، زمان بازنشانی یا وضعیت `owner`/`byok` |
+| `GET` | `/api/v1/quota` | اختیاری `X-Admin-Key` / `X-Gemini-Api-Key` | وضعیت سهمیهٔ رایگان روزانه سمت سرور، زمان بازنشانی یا وضعیت معافیت `owner` / `byok` / `telegram` (`tg_*` + `X-Bot-Secret`) |
 | `GET` | `/api/v1/models` | اختیاری `X-Gemini-Api-Key` | دریافت پویای مدل‌های `generateContent` جمینای (کش ۱ ساعته) و اعتبارسنجی کلید شخصی |
 | `DELETE` | `/api/v1/sessions/{session_id}` | برای `tg_*` نیازمند `X-Bot-Secret` | حذف نشست `ChatSession` و تاریخچهٔ `ChatMessage` سمت سرور |
-| `POST` | `/api/v1/sync` | `X-Admin-Key` | اجرای همگام‌سازی تدریجی با مخزن GitHub |
+| `POST` | `/api/v1/sync` | `X-Admin-Key` | بدنهٔ اختیاری `{ years?: int[], tiers?: str[], limit?: int }` -> `{ status: "started", years, tiers }` (همگام‌سازی تدریجی GitHub) |
 | `GET` | `/api/v1/stats` | Public | آمار پست‌های ایندکس‌شده به تفکیک سال (برای فیلترهای پویای UI/Bot)، `content_types` و آخرین Sync |
 | `GET` | `/health` | Public | بررسی سلامت اتصال به Qdrant Server و SQLite |
 
@@ -216,7 +216,7 @@ sequenceDiagram
 
 ## ۷. مشاهده‌پذیری، تاخیر و ارزیابی (Observability, Latency & Evaluation)
 - **اهداف TTFT:** در حالت `retrieve` برابر `p50 <= 1.5s` و `p95 <= 3.0s`؛ در حالت `history_only` / `chitchat` برابر `p50 <= 0.8s`.
-- **ردیابی ساختاریافتهٔ پایپ‌لاین:** ثبت `query_analysis_ms`، `retrieval_ms`، `rerank_ms`، `generation_ms`، `ttft_ms`، تفکیک هزینهٔ چت و Ingestion (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`)، امتیاز برتر Reranker، وضعیت Abstention و `cited_post_ids` تاییدشده (با قابلیت اتصال به Langfuse).
-- **هارنس ارزیابی آفلاین:** اسکریپت `backend/eval/run_eval.py` آستانه‌ها را روی `golden_dev.json` (~۲۵ سؤال) تنظیم و روی مجموعهٔ نگهداشته‌شدهٔ `golden_test.json` (~۲۵ تا ۳۵ سؤال شامل حالت‌های ZWNJ و جفت‌های دوزبانه) متریک‌های `Recall@5`، `MRR@5`، `Faithfulness` (با LLM-as-a-Judge) و `Abstention Accuracy` را با **بازهٔ اطمینان ۹۵٪** می‌سنجد.
+- **ردیابی ساختاریافتهٔ پایپ‌لاین:** ثبت زمان‌بندی مراحل (`query_analysis_ms`، `retrieval_ms` شامل Rerank، `ttft_ms` در استریم / `total_ms` در پاسخ هم‌زمان)، تفکیک هزینهٔ چت و Ingestion (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`)، امتیاز برتر Reranker، وضعیت Abstention و `cited_post_ids` تاییدشده (متغیرهای Langfuse در تنظیمات آماده/برنامه‌ریزی شده‌اند).
+- **هارنس ارزیابی آفلاین:** اسکریپت `backend/eval/run_eval.py` یک `--dataset` مشخص (با گزینهٔ `--skip-judge`) را روی دیتاست‌های پایه (`golden_dev.json`: ۵ سؤال، `golden_test.json`: ۶ سؤال شامل حالت‌های ZWNJ و جفت‌های دوزبانه؛ هدف توسعه به `~۲۵` / `~۲۵–۳۵`) ارزیابی کرده و **بازهٔ اطمینان ۹۵٪ ویلسون** را برای `Recall@5`، `Abstention Accuracy` و `Faithfulness` (با LLM-as-a-Judge) به همراه برآورد نقطه‌ای `MRR@5` و `TTFT_ms` (`p50`/`p95`) گزارش می‌دهد.
 
 </div>

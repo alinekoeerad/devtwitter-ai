@@ -56,8 +56,8 @@ flowchart LR
 
 ## Quick Start & Full Archive Backfill
 
-- **Docker Compose (4 services):** `docker compose up -d --build` (Web UI on `http://localhost:3010`, FastAPI on `http://localhost:8000`, Qdrant on `127.0.0.1:6333`, Telegram Bot polling).
-- **Zero-Cost Full 6-Year Backfill (`2020–2025`):** Run `notebooks/colab_full_backfill.ipynb` on Google Colab T4 GPU (with per-year Google Drive auto-checkpointing), then restore locally in seconds via `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` (`10,050` posts, `4,298` cached web extractions, `14,040` Qdrant points).
+- **Docker Compose (4 services):** `docker compose up -d --build` (Web UI on `http://localhost:3010`, FastAPI on `http://localhost:8000`, Qdrant on `127.0.0.1:6333`, Telegram Bot polling). For running the frontend outside Docker (`npm run dev` on port `3010`), copy `frontend/.env.local.example` (`NEXT_PUBLIC_API_URL=http://localhost:8000`).
+- **Zero-Cost Full 6-Year Backfill (`2020–2025`):** Run `notebooks/colab_full_backfill.ipynb` on Google Colab T4 GPU (with per-year Google Drive auto-checkpointing), then restore locally in seconds via `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` (`10,050` posts, `4,298` cached web extractions, `14,040` Qdrant points). For optional zero-cost GPU media backfill, use `notebooks/colab_offline_media_gpu.ipynb` alongside `scripts/media_cache_io.py`.
 - **Tests & CI:** `38` `pytest` unit tests + Next.js production build verified via `.github/workflows/ci.yml`.
 
 ---

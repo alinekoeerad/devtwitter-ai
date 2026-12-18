@@ -25,7 +25,7 @@
 ---
 
 ## ۲. پایپ‌لاین جامع Ingestion، Offline GPU Backfill و Caching
-فرآیند Ingestion از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع، **تعداد فیلترشده در برابر قابل پردازش** و هزینهٔ تخمینی API)، `--tiers` (مثلاً `--tiers text,web` برای Backfill بدون هزینه، سپس `image` و سپس `audio,video`) و `--limit` پشتیبانی می‌کند.
+فرآیند Ingestion (`scripts/run_sync.py`) از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع، **تعداد فیلترشده در برابر قابل پردازش** و هزینهٔ تخمینی API)، `--years`، `--tiers` (مثلاً `--tiers text,web` برای Backfill بدون هزینه، و همچنین `image`، `audio`، `video` و `file`)، `--limit`، `--verify-query`، `--web-concurrency` و `--reindex` (چانک و upsert مجدد در Qdrant با حفظ استخراج‌های کش‌شده) پشتیبانی می‌کند.
 
 </div>
 
@@ -63,38 +63,38 @@ flowchart LR
 
 ---
 
-## ۳. فرآیند Offline GPU و Backfill کامل Colab (`media_cache_io.py` و `colab_full_backfill.ipynb`)
+## ۳. فرآیند Offline GPU و Backfill کامل Colab (`media_cache_io.py`، `colab_full_backfill.ipynb` و `colab_offline_media_gpu.ipynb`)
 برای پردازش آرشیو کامل بدون تمام شدن سهمیهٔ رایگان APIها:
 ۰. **Backfill کامل ۶ ساله متن/وب بدون هزینه (`notebooks/colab_full_backfill.ipynb`):** اجرای `--tiers text,web` به‌صورت سال‌به‌سال (`2020–2025`، **۱۰٬۰۵۰ پست** و **۴٬۲۹۸ مقالهٔ وب** -> **۱۴٬۰۴۰ نقطه در Qdrant**) روی GPU رایگان Colab T4 (`fastembed-gpu`) با ذخیرهٔ خودکار checkpoint روی Google Drive و بازیابی محلی از طریق `backend/scripts/restore_from_colab.py`.
-۱. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` موارد مدیای کش‌نشده را (با اعمال پیش‌فیلترهای هوشمند) از SQLite خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
+۱. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` فایل‌های JSON سالانهٔ GitHub را بررسی کرده (با فیلتر اختیاری `--years`)، پیش‌فیلترهای هوشمند را اعمال می‌کند و مواردی را که `content_hash` آن‌ها هنوز در جدول `media_cache` نیست خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
 
 </div>
 
 <div dir="ltr">
 
 ```json
-{"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
+{"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_path": "photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
 ```
 
 </div>
 
 <div dir="rtl">
 
-2. **پردازش آفلاین روی GPU (Kaggle / Colab):** اسکریپت `scripts/offline_media_worker.py` فایل `media_manifest.jsonl` را خوانده، `faster-whisper` (`large-v3-turbo`) را روی ویس/صوت و تراک صوتی استخراج‌شده با `ffmpeg`، و `Qwen2.5-VL-7B-Instruct` (4-bit) را روی تصاویر و ۲–۳ فریم کلیدی ویدیو اجرا کرده و `media_cache.jsonl` را تولید می‌کند:
+۲. **پردازش آفلاین روی GPU (Kaggle / Colab):** اسکریپت `scripts/offline_media_worker.py` (همراه با نوت‌بوک `notebooks/colab_offline_media_gpu.ipynb`) فایل `media_manifest.jsonl` را خوانده، `faster-whisper` (`large-v3-turbo`) را روی ویس/صوت و تراک صوتی استخراج‌شده با `ffmpeg`، و `Qwen2.5-VL-7B-Instruct` (4-bit) را روی تصاویر (`photo`/`image`؛ نمونه‌برداری فریم کلیدی ویدیو `fps=1/10 -vframes 3` در `media_extractor.py` آنلاین انجام می‌شود) اجرا کرده و `media_cache.jsonl` را (شامل `"message_id"` که برای اتصال به `posts.media_extractions` و تنظیم `is_dirty=True` ضروری است) تولید می‌کند:
 
 </div>
 
 <div dir="ltr">
 
 ```json
-{"content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok"}
+{"message_id": 8255, "content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok", "error_reason": null}
 ```
 
 </div>
 
 <div dir="rtl">
 
-3. **وارد کردن به کش و علامت‌گذاری `is_dirty`:** دستور `python -m scripts.media_cache_io --import-cache media_cache.jsonl` رکوردها را اعتبارسنجی و به صورت Idempotent در `MediaCache` ذخیره کرده و پست‌های متاثر را `is_dirty=True` می‌کند تا `run_sync.py` آن‌ها را به صورت محلی و بدون هزینهٔ API دوباره چانک و در Qdrant ایندکس کند.
+۳. **وارد کردن به کش و علامت‌گذاری `is_dirty`:** دستور `python -m scripts.media_cache_io --import-cache media_cache.jsonl` رکوردها را اعتبارسنجی و به صورت Idempotent در `media_cache` ذخیره کرده و پست‌های متاثر را `is_dirty=True` می‌کند تا `run_sync.py` آن‌ها را به صورت محلی و بدون هزینهٔ API دوباره چانک و در Qdrant ایندکس کند.
 
 ---
 
@@ -165,7 +165,7 @@ flowchart LR
 | **Images** | `photo` یا `image/*` | **فیلتر هوشمند:** اولویت با تصاویر دارای کپشن کوتاه (`<= IMAGE_OCR_MAX_CAPTION_CHARS`) یا بدون لینک مقالهٔ خارجی؛ رد کردن تصاویر بسیار کوچک (`< 3KB`) و بنرهای خبری با کپشن بلند (`SKIP_BANNER_IMAGES_WITH_LINKS=true`). استخراج OCR و خلاصهٔ فنی از `MediaCache` آفلاین یا Gemini Flash Vision. |
 | **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | دانلود تا `MAX_MEDIA_SIZE_MB=50` (کنترل‌شده با `--tiers`). رونویسی با `faster-whisper` آفلاین (`MediaCache`) یا Groq Whisper (`whisper-large-v3-turbo`) / Gemini Flash برای پست‌های جدید. |
 | **Video & Animations** | `video_file`, `animation`, `video/*` | **فیلتر هوشمند:** رد کردن `animation` (GIFها) به صورت پیش‌فرض (`SKIP_ANIMATIONS=true`). برای `video_file`، حالت پیش‌فرض `VIDEO_EXTRACT_MODE=audio_keyframes` (رونویسی تراک صوتی `ffmpeg` + ۲–۳ فریم کلیدی) به جای آپلود خام ۵۰ مگابایتی، مگر اینکه صراحتاً فعال شود. |
-| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, ...) | PDF با PyMuPDF (`fitz`) و fallback به Vision در صورت `< 50` کاراکتر/صفحه؛ رمزگشایی UTF-8 برای کد/متن؛ بازبینی امن `.zip`/`.tar.gz` (`README*` و فایل‌های کانفیگ). |
+| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, ...) | PDF با PyMuPDF (`pymupdf`) و fallback به Vision در صورت `< 50` کاراکتر/صفحه؛ رمزگشایی UTF-8 برای کد/متن؛ بازبینی امن `.zip`/`.tar.gz` (`README*` و فایل‌های کانفیگ). |
 | **Polls & Stickers** | `poll`, `sticker` | قالب‌بندی سؤال، گزینه‌ها و آرا در Markdown؛ صرف‌نظر از پردازش سنگین روی `sticker` و نگهداری `sticker_emoji` به عنوان متادیتای سبک. |
 
 ---
@@ -194,14 +194,14 @@ class EnrichedPost(BaseModel):
     hashtags: list[str]
     external_urls: list[str]
     content_types: list[str]         # e.g., ["text", "link", "photo", "pdf", "poll"]
-    reaction_score: int              # Raw reaction sum (normalized via log1p/percentile at rank time)
+    reaction_score: int              # Raw reaction sum (normalized via log1p at rank time)
 
     # Extracted Text Layers
     clean_text: str                  # Reconstructed display Markdown (preserves ZWNJ)
     normalized_text: str             # BM25-ready text (ZWNJ -> space, no contextual header)
     reply_context: str | None        # Summary of parent message if reply
     correction_notes: list[str] = [] # Brief summaries of child correction replies
-    media_extractions: list[dict]    # [{type, filename, ocr_or_transcript, summary}]
+    media_extractions: list[dict]    # [{type, filename, ocr_or_transcript, summary, status}]
     web_extractions: list[dict]      # [{url, title, extracted_markdown, status}]
     poll_text: str | None
 
@@ -219,13 +219,13 @@ class EnrichedPost(BaseModel):
 
 ---
 
-## ۷. اسکیمای حافظهٔ مکالمه (SQLite — منبع واحد حقیقت سمت سرور)
-تاریخچهٔ گفتگو **صرفاً در سمت سرور** در SQLite نگهداری و بارگذاری می‌شود (پنجرهٔ لغزان `MAX_HISTORY_TURNS=8`) و کلاینت‌های عمومی هرگز `chat_history` را در بدنهٔ درخواست ارسال نمی‌کنند.
+## ۷. اسکیمای حافظهٔ مکالمه و جداول پایدار (SQLite — منبع واحد حقیقت سمت سرور)
+تاریخچهٔ گفتگو **صرفاً در سمت سرور** در SQLite نگهداری و بارگذاری می‌شود (پنجرهٔ لغزان `MAX_HISTORY_TURNS=8`؛ جداول شامل `posts` به همراه `extraction_status`، `url_cache`، `media_cache`، `sync_state`، `chat_sessions`، `chat_messages` با `ON DELETE CASCADE` و `daily_quotas`) و کلاینت‌های عمومی هرگز `chat_history` را در بدنهٔ درخواست ارسال نمی‌کنند.
 
-| جدول | ستون‌ها | کاربرد |
+| جدول (مدل) | ستون‌ها | کاربرد |
 | :--- | :--- | :--- |
-| **`ChatSession`** | `session_id` (PK: `UUIDv4` برای وب، `tg_<chat_id>` محافظت‌شده با `X-Bot-Secret` برای تلگرام)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | جداسازی نشست‌های وب و تلگرام؛ مسدودسازی دسترسی عمومی به شناسه‌های `tg_*` |
-| **`ChatMessage`** | `id` (PK)، `session_id` (FK)، `role` (`user` \| `assistant`)، `content` (متن **پاکسازی‌شده** پس از بررسی ارجاعات)، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ نوبت‌های تاییدشده برای Whitelist در `history_only` و بازنویسی کوئری |
-| **`DailyQuota`** | `quota_key` (PK: هش SHA-256 از IP کلاینت + تاریخ UTC)، `used_count`، `updated_at` | اعمال سقف سهمیهٔ رایگان روزانه (`DEFAULT_DAILY_FREE_QUOTA`) سمت سرور (معاف با `X-Admin-Key` یا کلید شخصی BYOK) |
+| **`chat_sessions`** (`ChatSession`) | `session_id` (PK: `UUIDv4` برای وب، `tg_<chat_id>` محافظت‌شده با `X-Bot-Secret` برای تلگرام)، `channel` (`web` \| `telegram`)، `active_year_filter`، `created_at`، `updated_at` | جداسازی نشست‌های وب و تلگرام؛ مسدودسازی دسترسی عمومی به شناسه‌های `tg_*` |
+| **`chat_messages`** (`ChatMessage`) | `id` (PK)، `session_id` (FK `ON DELETE CASCADE`)، `role` (`user` \| `assistant`)، `content` (متن **پاکسازی‌شده** پس از بررسی ارجاعات)، `cited_post_ids` (`JSON list[int]`)، `created_at` | ذخیرهٔ نوبت‌های تاییدشده برای Whitelist نوبت‌های پیگیری و بازنویسی کوئری |
+| **`daily_quotas`** (`DailyQuota`) | `quota_key` (PK: هش SHA-256 از IP کلاینت + تاریخ UTC `YYYY-MM-DD`)، `used_count`، `updated_at` | اعمال سقف سهمیهٔ رایگان روزانه (`DEFAULT_DAILY_FREE_QUOTA`) سمت سرور (معاف با `X-Admin-Key`، کلید شخصی BYOK `X-Gemini-Api-Key` یا `tg_*` + `X-Bot-Secret`) |
 
 </div>

@@ -67,7 +67,7 @@ flowchart TB
     QD <--> RET
     SQL <--> RL
     GEN -->|"HTTP / SSE"| WEB
-    GEN <-->|"HTTP API"| BOT
+    GEN <-->|"HTTP / SSE"| BOT
 ```
 
 ---
@@ -112,13 +112,13 @@ flowchart LR
 
     REQ["query + session_id (Server SQLite History)"]:::input --> QA["Query Analyzer (1 Call: Intent + Rewrite + Filters + FA/EN)"]:::stage
     QA --> INT{"intent?"}:::decision
-    INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (Whitelist = Prior cited_post_ids)"]:::stage
+    INT -->|"chitchat / history_only"| HIST["Bypass Qdrant (history_only: prior cited_post_ids; chitchat: empty whitelist)"]:::stage
     INT -->|"retrieve (default)"| PN["Local query_embed (E5-Large) + Persian Normalizer (BM25)"]:::stage
     PN --> HYB["Qdrant Hybrid RRF (Dense FA/EN + Sparse BM25, Top 25)"]:::stage
     HYB --> RR["Pinned Reranker (Jina / Cohere / LLM can_answer)"]:::stage
     RR --> GATE{"Passes JINA/COHERE_MIN_SCORE or can_answer?"}:::decision
     GATE -->|"No"| AB["Polite Persian Abstention"]:::abstain
-    GATE -->|"Yes"| BOOST["Apply log1p/Percentile reaction_score Boost + Max 2/Post Dedup"]:::stage
+    GATE -->|"Yes"| BOOST["Apply log1p reaction_score Boost + Max 2/Post Dedup"]:::stage
     BOOST --> LLM["Provider-Agnostic Grounded LLM (Dates + Untrusted Delimiters, SSE)"]:::stage
     HIST --> LLM
     LLM --> SM["Streaming Citation State Machine (Buffer only on [Post # prefix)"]:::safe
@@ -127,8 +127,8 @@ flowchart LR
 
 > [!CAUTION]
 > **Security, Grounding & Streaming Guardrails:**
-> 1. **Abstention Before Popularity:** The Abstention Gate executes **before** applying `log1p`/`percentile` `reaction_score` boosting so popular posts never bypass abstention.
-> 2. **Streaming Citation State Machine:** Never emit unverified `[Post #ID]` tokens. Buffer **only** when `[` is followed by a prefix of `Post #` (so code like `arr[0]` is never delayed), validate against the whitelist (including prior session `cited_post_ids` on `history_only` turns), strip/fix invalid IDs, and persist the **sanitized** text to `ChatMessage`.
+> 1. **Abstention Before Popularity:** The Abstention Gate executes **before** applying `log1p` `reaction_score` boosting (`reaction_boost_weight * log1p(reaction_score) / 5.0`, default `REACTION_BOOST_WEIGHT=0.05`) so popular posts never bypass abstention.
+> 2. **Streaming Citation State Machine:** Never emit unverified `[Post #ID]` tokens. Buffer **only** when `[` is followed by a prefix of `Post #` (so code like `arr[0]` is never delayed), validate against the whitelist (including prior session `cited_post_ids` on all non-`chitchat` follow-up turns, both `retrieve` and `history_only`), strip/fix invalid IDs, and persist the **sanitized** text to `ChatMessage`.
 > 3. **Temporal Awareness & Prompt Injection:** Pass post dates into the generator prompt so the LLM notes older advice (e.g., *"این توصیه مربوط به سال ۲۰۲۱ است"*), wrap scraped snippets in untrusted-data delimiters, and avoid repetitive channel boilerplate in every reply.
 
 ---
@@ -146,7 +146,7 @@ sequenceDiagram
     participant LLM as LLM Provider (Gemini / OpenAI-Compat)
 
     User->>API: POST /api/v1/chat/stream (query, session_id, filters)
-    API->>SQL: Load sliding window history (MAX_HISTORY_TURNS=8)
+    API->>SQL: Load MAX_HISTORY_TURNS=8 from SQLite (prompts use recent history[-6:])
     SQL-->>API: Prior turns + prior cited_post_ids
     API->>LLM: Single call -> intent, standalone rewrite, filters, FA/EN variants
     LLM-->>API: intent (retrieve | history_only | chitchat)
@@ -177,14 +177,14 @@ sequenceDiagram
 
 | Method | Endpoint | Auth & Rate Limit | Request / Response Summary |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*`; optional `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | Body: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ answer, sources[], quota, query_metadata }` (history & quota enforced server-side) |
-| `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Verified SSE token stream + final `sources`, `quota`, & `query_metadata` event |
+| `POST` | `/api/v1/chat` | `slowapi` (`CHAT_RATE_LIMIT`); `X-Bot-Secret` for `tg_*`; optional `X-Gemini-Api-Key` / `X-Gemini-Model` / `X-Admin-Key` | Body: `{ query, session_id, filters?: { year?, years?: int[], content_types? } }` -> `{ session_id, answer, sources[], quota, query_metadata }` (history & quota enforced server-side) |
+| `POST` | `/api/v1/chat/stream` | Same as `/chat` | Same body as `/chat` -> Named SSE events: `event: token` (`{"text"}`), `event: sources` (`{"session_id", "sources", "quota", "query_metadata"}` with `ttft_ms`), `event: error` (`{"message"}`) |
 | `GET` | `/api/v1/posts/{message_id}` | Public | Full enriched `EnrichedPost` details + `replies` for Post Inspector Drawer |
 | `GET` | `/api/v1/popular-questions` | Public | Query `?limit=3` -> Returns live Top-N most-asked real user questions from SQLite `ChatMessageModel` |
-| `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key` | Returns server-side daily free quota status, reset countdown, or `owner`/`byok` bypass status |
+| `GET` | `/api/v1/quota` | Optional `X-Admin-Key` / `X-Gemini-Api-Key` | Returns server-side daily free quota status, reset countdown, or `owner` / `byok` / `telegram` (`tg_*` + `X-Bot-Secret`) bypass status |
 | `GET` | `/api/v1/models` | Optional `X-Gemini-Api-Key` | Dynamically lists available `generateContent` Gemini models (1h cached) and validates user BYOK keys |
 | `DELETE` | `/api/v1/sessions/{session_id}` | `X-Bot-Secret` required for `tg_*` | Deletes server-side `ChatSession` and its `ChatMessage` history |
-| `POST` | `/api/v1/sync` | `X-Admin-Key` | Triggers incremental GitHub sync & indexing |
+| `POST` | `/api/v1/sync` | `X-Admin-Key` | Optional body `{ years?: int[], tiers?: str[], limit?: int }` -> `{ status: "started", years, tiers }` (incremental GitHub sync & indexing) |
 | `GET` | `/api/v1/stats` | Public | Indexed post counts per year (used by dynamic UI/Bot filters), `content_types` breakdown, last sync |
 | `GET` | `/health` | Public | Liveness/readiness check for Qdrant Server & SQLite |
 
@@ -192,5 +192,5 @@ sequenceDiagram
 
 ## 7. Observability, Latency & Evaluation
 - **TTFT Targets:** `p50 <= 1.5s`, `p95 <= 3.0s` (`retrieve` turns); `p50 <= 0.8s` (`history_only` / `chitchat` turns).
-- **Structured Pipeline Tracing:** Logs stage latencies (`query_analysis_ms`, `retrieval_ms`, `rerank_ms`, `generation_ms`, `ttft_ms`), split chat/ingestion spend (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`), top rerank score, abstention flag, and verified `cited_post_ids` (optional Langfuse hook).
-- **Offline Evaluation Harness:** `backend/eval/run_eval.py` tunes thresholds on `golden_dev.json` (~25 questions) and evaluates held-out `golden_test.json` (~25–35 questions, including ZWNJ and bilingual pairs) for `Recall@5`, `MRR@5`, `Faithfulness` (LLM-as-a-Judge), and `Abstention Accuracy` with 95% confidence intervals.
+- **Structured Pipeline Tracing:** Emits stage latencies (`query_analysis_ms`, `retrieval_ms` including reranking, `ttft_ms` in streaming / `total_ms` in sync), split chat/ingestion spend (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`), top rerank score, abstention flag, and verified `cited_post_ids` (Langfuse env vars are config-ready / planned).
+- **Offline Evaluation Harness:** `backend/eval/run_eval.py` evaluates a specified `--dataset` (with optional `--skip-judge`) on starter datasets (`golden_dev.json`: 5 cases, `golden_test.json`: 6 cases including ZWNJ and bilingual pairs; target expansion to `~25` / `~25–35`) and reports 95% Wilson confidence intervals for `Recall@5`, `Abstention Accuracy`, and `Faithfulness` (LLM-as-a-Judge), plus `MRR@5` point estimate and `TTFT_ms` (`p50`/`p95`).

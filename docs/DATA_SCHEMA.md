@@ -23,7 +23,7 @@
 ---
 
 ## 2. Universal Ingestion, Offline GPU Backfill & Caching Pipeline
-Ingestion supports `--dry-run` (reporting full media inventory: item counts, total MB per media type, **filtered vs. actionable counts**, and estimated API cost), `--tiers` (e.g., `--tiers text,web` for zero-cost backfill, then `image`, then `audio,video`), and `--limit`.
+Ingestion (`scripts/run_sync.py`) supports `--dry-run` (reporting full media inventory: item counts, total MB per media type, **filtered vs. actionable counts**, and estimated API cost), `--years`, `--tiers` (e.g., `--tiers text,web` for zero-cost backfill, plus `image`, `audio`, `video`, and `file`), `--limit`, `--verify-query`, `--web-concurrency`, and `--reindex` (re-chunk & re-upsert Qdrant while keeping cached extractions).
 
 ```mermaid
 flowchart LR
@@ -53,18 +53,18 @@ flowchart LR
 
 ---
 
-## 3. Offline GPU & Full-Archive Colab Backfill (`media_cache_io.py` & `colab_full_backfill.ipynb`)
+## 3. Offline GPU & Full-Archive Colab Backfill (`media_cache_io.py`, `colab_full_backfill.ipynb` & `colab_offline_media_gpu.ipynb`)
 To backfill the full archive without exhausting free-tier API quotas:
 0. **Zero-Cost Full 6-Year Text/Web Backfill (`notebooks/colab_full_backfill.ipynb`):** Runs `--tiers text,web` year-by-year (`2020–2025`, **10,050 posts** & **4,298 web articles** -> **14,040 Qdrant points**) on Colab T4 GPU (`fastembed-gpu`) with per-year Google Drive auto-checkpointing and resume, then restores locally via `backend/scripts/restore_from_colab.py`.
-1. **Export Pending Manifest:** `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` exports uncached historical media items from SQLite (respecting smart pre-filters). Each JSONL line contains:
+1. **Export Pending Manifest:** `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` scans yearly GitHub JSONs (optionally filtered by `--years`), applies smart pre-filters, and exports media items whose `content_hash` is not yet in SQLite `media_cache`. Each JSONL line contains:
    ```json
-   {"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
+   {"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_path": "photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
    ```
-2. **Offline GPU Processing (Kaggle / Colab):** `scripts/offline_media_worker.py` reads `media_manifest.jsonl` and runs `faster-whisper` (`large-v3-turbo`) on voice/audio + `ffmpeg`-extracted video soundtracks, and `Qwen2.5-VL-7B-Instruct` (4-bit) on images + 2–3 video keyframes, writing `media_cache.jsonl`:
+2. **Offline GPU Processing (Kaggle / Colab):** `scripts/offline_media_worker.py` (wrapped by `notebooks/colab_offline_media_gpu.ipynb`) reads `media_manifest.jsonl` and runs `faster-whisper` (`large-v3-turbo`) on voice/audio + `ffmpeg`-extracted video soundtracks, and `Qwen2.5-VL-7B-Instruct` (4-bit) on images (`photo`/`image`; video keyframe sampling `fps=1/10 -vframes 3` runs in online `media_extractor.py`), writing `media_cache.jsonl` (including `"message_id"`, required by `--import-cache` to update `posts.media_extractions` and set `is_dirty=True`):
    ```json
-   {"content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok"}
+   {"message_id": 8255, "content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok", "error_reason": null}
    ```
-3. **Import Cache & Mark Dirty:** `python -m scripts.media_cache_io --import-cache media_cache.jsonl` validates records, idempotently upserts them into SQLite `MediaCache`, and sets `is_dirty=True` on affected `Posts` so `run_sync.py` re-chunks and re-indexes them locally at zero API cost.
+3. **Import Cache & Mark Dirty:** `python -m scripts.media_cache_io --import-cache media_cache.jsonl` validates records, idempotently upserts them into SQLite `media_cache`, and sets `is_dirty=True` on affected `posts` so `run_sync.py` re-chunks and re-indexes them locally at zero API cost.
 
 ---
 
@@ -127,7 +127,7 @@ Every record with `type == "message"` is processed into a unified `EnrichedPost`
 | **Images** | `photo` or `image/*` | **Smart Filter:** Prioritize images with short captions (`<= IMAGE_OCR_MAX_CAPTION_CHARS`) or no external article links; skip tiny decorative assets (`< 3KB`) and long-caption news banners (`SKIP_BANNER_IMAGES_WITH_LINKS=true`). Extract OCR + technical summary via offline `MediaCache` or Gemini Flash Vision. |
 | **Audio & Voice** | `voice_message`, `audio_file`, `audio/*` | Download up to `MAX_MEDIA_SIZE_MB=50` (gated by `--tiers`). Transcribe via offline `faster-whisper` (`MediaCache`) or ongoing Groq Whisper (`whisper-large-v3-turbo`) / Gemini Flash. |
 | **Video & Animations** | `video_file`, `animation`, `video/*` | **Smart Filter:** Skip `animation` (GIFs) by default (`SKIP_ANIMATIONS=true`). For `video_file`, default to `VIDEO_EXTRACT_MODE=audio_keyframes` (`ffmpeg` audio track transcription + 2–3 sampled keyframes) rather than raw 50MB API upload unless explicitly enabled. |
-| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, etc.) | PDF via PyMuPDF (`fitz`) with Vision fallback if `< 50` chars/page; UTF-8 decode for code/text; safe `.zip`/`.tar.gz` inspection (`README*` & config files). |
+| **Documents & Archives** | `file` (`application/pdf`, `text/*`, `.zip`, etc.) | PDF via PyMuPDF (`pymupdf`) with Vision fallback if `< 50` chars/page; UTF-8 decode for code/text; safe `.zip`/`.tar.gz` inspection (`README*` & config files). |
 | **Polls & Stickers** | `poll`, `sticker` | Format poll question, options, and votes into Markdown; skip heavy processing on `sticker`, keeping `sticker_emoji` as lightweight metadata. |
 
 ---
@@ -152,14 +152,14 @@ class EnrichedPost(BaseModel):
     hashtags: list[str]
     external_urls: list[str]
     content_types: list[str]         # e.g., ["text", "link", "photo", "pdf", "poll"]
-    reaction_score: int              # Raw reaction sum (normalized via log1p/percentile at rank time)
+    reaction_score: int              # Raw reaction sum (normalized via log1p at rank time)
 
     # Extracted Text Layers
     clean_text: str                  # Reconstructed display Markdown (preserves ZWNJ)
     normalized_text: str             # BM25-ready text (ZWNJ -> space, no contextual header)
     reply_context: str | None        # Summary of parent message if reply
     correction_notes: list[str] = [] # Brief summaries of child correction replies
-    media_extractions: list[dict]    # [{type, filename, ocr_or_transcript, summary}]
+    media_extractions: list[dict]    # [{type, filename, ocr_or_transcript, summary, status}]
     web_extractions: list[dict]      # [{url, title, extracted_markdown, status}]
     poll_text: str | None
 
@@ -173,11 +173,11 @@ class EnrichedPost(BaseModel):
 
 ---
 
-## 7. Conversational Memory Schema (SQLite — Server-Side Single Source of Truth)
-Conversation history is loaded and persisted **strictly server-side** in SQLite (`MAX_HISTORY_TURNS=8` sliding window); public requests never supply `chat_history`.
+## 7. Conversational & Persistent Schema (SQLite — Server-Side Single Source of Truth)
+Conversation history is loaded and persisted **strictly server-side** in SQLite (`MAX_HISTORY_TURNS=8` sliding window; tables: `posts` including `extraction_status`, `url_cache`, `media_cache`, `sync_state`, `chat_sessions`, `chat_messages` with `ON DELETE CASCADE`, and `daily_quotas`); public requests never supply `chat_history`.
 
-| Table | Columns | Purpose |
+| Table (Model) | Columns | Purpose |
 | :--- | :--- | :--- |
-| **`ChatSession`** | `session_id` (PK: `UUIDv4` for Web UI, `tg_<chat_id>` protected by `X-Bot-Secret` for Telegram), `channel` (`web` \| `telegram`), `active_year_filter`, `created_at`, `updated_at` | Isolates Web and Telegram sessions; blocks public access to `tg_*` IDs |
-| **`ChatMessage`** | `id` (PK), `session_id` (FK), `role` (`user` \| `assistant`), `content` (**sanitized** post-citation-check text), `cited_post_ids` (`JSON list[int]`), `created_at` | Stores verified turns for `history_only` whitelisting and contextualization |
-| **`DailyQuota`** | `quota_key` (PK: SHA-256 of client IP + UTC `YYYY-MM-DD`), `used_count`, `updated_at` | Enforces `DEFAULT_DAILY_FREE_QUOTA` server-side (bypassed by `X-Admin-Key` or BYOK `X-Gemini-Api-Key`) |
+| **`chat_sessions`** (`ChatSession`) | `session_id` (PK: `UUIDv4` for Web UI, `tg_<chat_id>` protected by `X-Bot-Secret` for Telegram), `channel` (`web` \| `telegram`), `active_year_filter`, `created_at`, `updated_at` | Isolates Web and Telegram sessions; blocks public access to `tg_*` IDs |
+| **`chat_messages`** (`ChatMessage`) | `id` (PK), `session_id` (FK `ON DELETE CASCADE`), `role` (`user` \| `assistant`), `content` (**sanitized** post-citation-check text), `cited_post_ids` (`JSON list[int]`), `created_at` | Stores verified turns for follow-up whitelisting and contextualization |
+| **`daily_quotas`** (`DailyQuota`) | `quota_key` (PK: SHA-256 of client IP + UTC `YYYY-MM-DD`), `used_count`, `updated_at` | Enforces `DEFAULT_DAILY_FREE_QUOTA` server-side (bypassed by `X-Admin-Key`, BYOK `X-Gemini-Api-Key`, or `tg_*` + `X-Bot-Secret`) |

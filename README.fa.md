@@ -66,8 +66,8 @@ flowchart LR
 
 ## راه‌اندازی سریع و Backfill کامل آرشیو
 
-- **Docker Compose (۴ سرویس):** با اجرای `docker compose up -d --build` وب‌اپ روی `http://localhost:3010`، API روی `http://localhost:8000`، سرور Qdrant روی `127.0.0.1:6333` و Telegram Bot به‌صورت خودکار بالا می‌آیند.
-- **Backfill رایگان ۶ ساله (`2020–2025`):** نوت‌بوک `notebooks/colab_full_backfill.ipynb` را روی GPU رایگان Colab T4 (با ذخیرهٔ خودکار checkpoint سال‌به‌سال روی Google Drive) اجرا کنید و با دستور `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` دیتابیس کامل (`۱۰٬۰۵۰` پست، `۴٬۲۹۸` کش وب و `۱۴٬۰۴۰` نقطه در Qdrant) را بازیابی نمایید.
+- **Docker Compose (۴ سرویس):** با اجرای `docker compose up -d --build` وب‌اپ روی `http://localhost:3010`، API روی `http://localhost:8000`، سرور Qdrant روی `127.0.0.1:6333` و Telegram Bot به‌صورت خودکار بالا می‌آیند. برای اجرای Frontend خارج از Docker (`npm run dev` روی پورت `3010`)، فایل `frontend/.env.local.example` (`NEXT_PUBLIC_API_URL=http://localhost:8000`) را کپی کنید.
+- **Backfill رایگان ۶ ساله (`2020–2025`):** نوت‌بوک `notebooks/colab_full_backfill.ipynb` را روی GPU رایگان Colab T4 (با ذخیرهٔ خودکار checkpoint سال‌به‌سال روی Google Drive) اجرا کنید و با دستور `python -m scripts.restore_from_colab --bundle path/to/devtwitter_backfill_bundle.zip` دیتابیس کامل (`۱۰٬۰۵۰` پست، `۴٬۲۹۸` کش وب و `۱۴٬۰۴۰` نقطه در Qdrant) را بازیابی نمایید. برای Backfill اختیاری و رایگان مدیا روی GPU از `notebooks/colab_offline_media_gpu.ipynb` در کنار `scripts/media_cache_io.py` استفاده کنید.
 - **تست‌ها و CI:** شامل **۳۸ تست واحد `pytest`** و بیلد Next.js از طریق `.github/workflows/ci.yml`.
 
 ---
