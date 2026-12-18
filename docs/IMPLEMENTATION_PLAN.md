@@ -44,6 +44,7 @@ flowchart LR
 ---
 
 ## Phase 1: Project Scaffolding, Databases & Zero-Cost Text Ingestion
+
 **Goal:** Set up repository structure, minimal Qdrant `docker-compose.yml`, SQLite persistence (local-disk WAL mode), Qdrant hybrid collection with local CPU `fastembed` (`intfloat/multilingual-e5-large`), Persian normalization, text-only GitHub ingestion, and unit tests.
 
 - [x] Create the directory structure defined in [`docs/TECH_STACK.md`](TECH_STACK.md) along with `requirements.txt`, `.env.example`, and a minimal `docker-compose.yml` running the `qdrant` server (`QDRANT_MODE=server` is required from Phase 1).
@@ -62,6 +63,7 @@ flowchart LR
 ---
 
 ## Phase 2: Universal Extractors, Smart Filtering, Offline GPU Backfill & Corpus Backfill
+
 **Goal:** Enrich messages with web/document/media extractors, implement smart media pre-filtering and offline Kaggle/Colab GPU `MediaCache` import/export, then backfill a substantial evaluation corpus.
 
 - [x] Implement `backend/app/utils/security.py` (`follow_redirects=False` SSRF redirect-hop validation, `http`/`https`-only schemes, Zip Bomb & Path Traversal guards) and `backend/app/utils/retry.py` (exponential backoff + jitter for `429`/`5xx`).
@@ -83,6 +85,7 @@ flowchart LR
 ---
 
 ## Phase 3: Core RAG Engine, FastAPI Endpoints & Evaluation Harness
+
 **Goal:** Build server-side session management, provider-agnostic LLM calls, intent routing, local `query_embed` hybrid retrieval, calibrated reranking, streaming citation guard, and automated evaluation.
 
 - [x] Implement server-side `ChatSession` / `ChatMessage` history (`MAX_HISTORY_TURNS=8`), `DailyQuotaModel` (`DEFAULT_DAILY_FREE_QUOTA=20`), transient BYOK (`X-Gemini-Api-Key`, `X-Gemini-Model`), `GET /api/v1/quota`, `GET /api/v1/models`, `GET /api/v1/popular-questions`, `DELETE /api/v1/sessions/{session_id}`, and `slowapi` rate limiting in `routes_chat.py` / `routes_quota.py` / `routes_posts.py`.
@@ -98,6 +101,7 @@ flowchart LR
 ---
 
 ## Phase 4: Next.js Web Application (RTL UI) — *Parallelizable with Phase 5*
+
 **Goal:** Build a polished, responsive Persian web interface with dedicated DevTwitter channel attribution and Markdown security guards.
 
 - [x] Initialize Next.js 15 + TypeScript + Tailwind CSS in `frontend/` (`3010:3000`) with `Vazirmatn` font, Dark (`Logo Graphite`) & Light (`Warm Soft Paper`) themes (`globals.css`), and RTL layout (`<html lang="fa" dir="rtl">`).
@@ -111,6 +115,7 @@ flowchart LR
 ---
 
 ## Phase 5: Telegram Bot Integration & Full Docker Deployment — *Parallelizable with Phase 4*
+
 **Goal:** Connect the Telegram bot interface via authenticated HTTP API and extend `docker-compose.yml` with all services.
 
 - [x] Implement `backend/app/bot/bot.py`, `formatting.py`, and `handlers.py` using `aiogram` v3:

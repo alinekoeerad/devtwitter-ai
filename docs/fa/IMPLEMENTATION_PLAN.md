@@ -54,6 +54,7 @@ flowchart LR
 ---
 
 ## فاز ۱: ساختاردهی پروژه، دیتابیس‌ها و Ingestion متنی بدون هزینه
+
 **هدف:** راه‌اندازی ساختار پوشه‌ها، `docker-compose.yml` حداقلی برای Qdrant، ذخیره‌سازی SQLite (WAL روی دیسک محلی)، کالکشن هیبریدی Qdrant با `fastembed` محلی روی CPU (`intfloat/multilingual-e5-large`)، نرمال‌ساز فارسی، Ingestion متنی از GitHub و تست‌های واحد.
 
 - [x] ساخت ساختار پوشه‌های تعریف‌شده در [`docs/fa/TECH_STACK.md`](TECH_STACK.md) به همراه `requirements.txt`، `.env.example` و یک `docker-compose.yml` حداقلی برای اجرای سرویس `qdrant` (حالت `QDRANT_MODE=server` از همان فاز ۱ الزامی است).
@@ -72,6 +73,7 @@ flowchart LR
 ---
 
 ## فاز ۲: استخراج‌گرهای جامع، فیلتر هوشمند، Offline GPU Backfill و Corpus Backfill
+
 **هدف:** غنی‌سازی پیام‌ها با استخراج‌گرهای وب/سند/مدیا، پیاده‌سازی پیش‌فیلترینگ هوشمند مدیا و تبادل `MediaCache` آفلاین GPU (Kaggle/Colab)، و سپس پر کردن آرشیو ارزیابی.
 
 - [x] پیاده‌سازی `backend/app/utils/security.py` (بررسی هاپ ریدایرکت SSRF با `follow_redirects=False`، مجاز بودن فقط `http`/`https`، کنترل‌های Zip Bomb و Path Traversal) و `backend/app/utils/retry.py` (Exponential Backoff + Jitter برای `429`/`5xx`).
@@ -93,6 +95,7 @@ flowchart LR
 ---
 
 ## فاز ۳: موتور اصلی RAG، اندپوینت‌های FastAPI و هارنس ارزیابی
+
 **هدف:** ساخت مدیریت نشست سمت سرور، فراخوانی LLM مستقل از ارائه‌دهنده، Intent Routing، بازیابی هیبریدی با `query_embed` محلی، Reranking کالیبره‌شده، محافظت استریم ارجاعات و ارزیابی خودکار.
 
 - [x] پیاده‌سازی تاریخچهٔ سمت سرور `ChatSession` / `ChatMessage` (`MAX_HISTORY_TURNS=8`)، سهمیهٔ روزانه `DailyQuotaModel` (`DEFAULT_DAILY_FREE_QUOTA=20`)، کلید شخصی موقت BYOK (`X-Gemini-Api-Key`, `X-Gemini-Model`)، اندپوینت‌های `GET /api/v1/quota`، `GET /api/v1/models`، `GET /api/v1/popular-questions`، `DELETE /api/v1/sessions/{session_id}` و محدودیت نرخ `slowapi` در `routes_chat.py` / `routes_quota.py` / `routes_posts.py`.
@@ -108,6 +111,7 @@ flowchart LR
 ---
 
 ## فاز ۴: وب‌اپلیکیشن Next.js (رابط RTL) — *قابل اجرا به صورت موازی با فاز ۵*
+
 **هدف:** ساخت رابط کاربری وب فارسی، واکنش‌گرا، دارای بخش اختصاصی معرفی DevTwitter و محافظت Markdown.
 
 - [x] مقداردهی اولیهٔ Next.js 15 + TypeScript + Tailwind CSS در `frontend/` (پورت `3010:3000`) با فونت `Vazirmatn`، تم تیره (`Logo Graphite`) و تم روشن (`Warm Soft Paper`) در `globals.css` و چیدمان RTL (`<html lang="fa" dir="rtl">`).
@@ -121,6 +125,7 @@ flowchart LR
 ---
 
 ## فاز ۵: اتصال Telegram Bot و استقرار کامل Docker — *قابل اجرا به صورت موازی با فاز ۴*
+
 **هدف:** اتصال بات تلگرام از طریق HTTP API احراز هویت‌شده و تکمیل `docker-compose.yml` برای تمام سرویس‌ها.
 
 - [x] پیاده‌سازی `backend/app/bot/bot.py`، `formatting.py` و `handlers.py` با `aiogram` v3:

@@ -15,6 +15,7 @@
 # System Architecture & RAG Pipeline Design
 
 ## 1. High-Level System Architecture
+
 The system follows a decoupled, service-oriented architecture centered around a single **FastAPI Core Backend** serving both the **Next.js Web UI** and the **Telegram Bot** over HTTP. Embeddings run **locally on CPU at zero API cost** via `fastembed` (`intfloat/multilingual-e5-large` + `Qdrant/bm25`), while LLM/multimodal layers support Gemini Flash and OpenAI-compatible free-tier providers (Groq, OpenRouter `:free`) alongside an optional offline Kaggle/Colab GPU backfill loop.
 
 > [!WARNING]
@@ -75,6 +76,7 @@ flowchart TB
 ## 2. Persian Text Normalization & Local E5 Embeddings
 
 > [!IMPORTANT]
+>
 > - **BM25 Normalization Parity:** Standard `Qdrant/bm25` (`fastembed`) does not normalize Persian orthography natively. `backend/app/utils/persian.py` MUST run identically at **index time** and **query time** before BM25 vectorization, while keeping display `clean_text` intact.
 > - **E5 Prefix Discipline:** `intfloat/multilingual-e5-large` requires distinct prefixes. Always use `fastembed`'s `passage_embed(...)` at index time and `query_embed(...)` at query time.
 
@@ -86,10 +88,13 @@ flowchart TB
 ---
 
 ## 3. Post-to-Chunk Hierarchy & Reply Thread Linking
+
 1. **Contextual Header Prefix (Dense & LLM Prompt Only):**
+
    ```text
    [Post #8250 | Date: 2025-01-01 | Tags: #nodejs #vite | Sources: Telegram Post, Web Article]
    ```
+
    Include this header in **Dense embeddings** (`passage_embed`) and the **LLM generator prompt**, but **exclude it from BM25 input** (feed only normalized text, hashtags, and extracted text to BM25 to avoid IDF noise).
 2. **Primary Post Chunk:** Contains `reply_context` + `clean_text` + `media_extractions` + `poll_text` + `correction_notes` (kept intact if under 1,200 tokens).
 3. **Bidirectional Reply Thread Linking:**
@@ -127,6 +132,7 @@ flowchart LR
 
 > [!CAUTION]
 > **Security, Grounding & Streaming Guardrails:**
+>
 > 1. **Abstention Before Popularity:** The Abstention Gate executes **before** applying `log1p` `reaction_score` boosting (`reaction_boost_weight * log1p(reaction_score) / 5.0`, default `REACTION_BOOST_WEIGHT=0.05`) so popular posts never bypass abstention.
 > 2. **Streaming Citation State Machine:** Never emit unverified `[Post #ID]` tokens. Buffer **only** when `[` is followed by a prefix of `Post #` (so code like `arr[0]` is never delayed), validate against the whitelist (including prior session `cited_post_ids` on all non-`chitchat` follow-up turns, both `retrieve` and `history_only`), strip/fix invalid IDs, and persist the **sanitized** text to `ChatMessage`.
 > 3. **Temporal Awareness & Prompt Injection:** Pass post dates into the generator prompt so the LLM notes older advice (e.g., *"این توصیه مربوط به سال ۲۰۲۱ است"*), wrap scraped snippets in untrusted-data delimiters, and avoid repetitive channel boilerplate in every reply.
@@ -191,6 +197,7 @@ sequenceDiagram
 ---
 
 ## 7. Observability, Latency & Evaluation
+
 - **TTFT Targets:** `p50 <= 1.5s`, `p95 <= 3.0s` (`retrieve` turns); `p50 <= 0.8s` (`history_only` / `chitchat` turns).
 - **Structured Pipeline Tracing:** Emits stage latencies (`query_analysis_ms`, `retrieval_ms` including reranking, `ttft_ms` in streaming / `total_ms` in sync), split chat/ingestion spend (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`), top rerank score, abstention flag, and verified `cited_post_ids` (Langfuse env vars are config-ready / planned).
 - **Offline Evaluation Harness:** `backend/eval/run_eval.py` evaluates a specified `--dataset` (with optional `--skip-judge`) on starter datasets (`golden_dev.json`: 5 cases, `golden_test.json`: 6 cases including ZWNJ and bilingual pairs; target expansion to `~25` / `~25–35`) and reports 95% Wilson confidence intervals for `Recall@5`, `Abstention Accuracy`, and `Faithfulness` (LLM-as-a-Judge), plus `MRR@5` point estimate and `TTFT_ms` (`p50`/`p95`).

@@ -17,6 +17,7 @@
 # اسکیمای داده و مشخصات استخراج جامع محتوا
 
 ## ۱. ساختار مخزن منبع (Source Repository Structure)
+
 - **GitHub Repo:** `https://github.com/DevTwitter/devtwitter-data`
 - **الگوی فایل خام:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (کشف پویا از طریق `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
 - **آدرس پایهٔ مدیا:** به صورت پویا از فیلد `"media_domain"` (`https://media.dvtw.ir/`) خوانده می‌شود. آدرس کامل فایل = `urljoin(media_domain, relative_path)`.
@@ -25,6 +26,7 @@
 ---
 
 ## ۲. پایپ‌لاین جامع Ingestion، Offline GPU Backfill و Caching
+
 فرآیند Ingestion (`scripts/run_sync.py`) از `--dry-run` (گزارش کامل موجودی مدیا: تعداد، مجموع MB به تفکیک نوع، **تعداد فیلترشده در برابر قابل پردازش** و هزینهٔ تخمینی API)، `--years`، `--tiers` (مثلاً `--tiers text,web` برای Backfill بدون هزینه، و همچنین `image`، `audio`، `video` و `file`)، `--limit`، `--verify-query`، `--web-concurrency` و `--reindex` (چانک و upsert مجدد در Qdrant با حفظ استخراج‌های کش‌شده) پشتیبانی می‌کند.
 
 </div>
@@ -56,6 +58,7 @@ flowchart LR
 
 > [!WARNING]
 > **قوانین امنیت، همزمانی و پاکسازی منابع:**
+>
 > - **محافظت ریدایرکت SSRF:** درخواست‌ها با `follow_redirects=False` ارسال شوند، فقط پروتکل `http`/`https` مجاز باشد و هر هاپ `Location` در ریدایرکت به صورت دستی در برابر IPهای خصوصی، loopback، link-local و cloud metadata بررسی شود.
 > - **امنیت آرشیوها:** اعمال بررسی Path Traversal (`..`)، سقف حجم بازشده (`10MB`) و حداکثر تعداد فایل (`200`) روی `.zip` / `.tar.gz`.
 > - **پاکسازی Gemini Files API:** در صورت فعال بودن آپلود خام ویدیو/صوت، فایل‌های موقت بلافاصله پس از استخراج حذف شوند.
@@ -64,7 +67,9 @@ flowchart LR
 ---
 
 ## ۳. فرآیند Offline GPU و Backfill کامل Colab (`media_cache_io.py`، `colab_full_backfill.ipynb` و `colab_offline_media_gpu.ipynb`)
+
 برای پردازش آرشیو کامل بدون تمام شدن سهمیهٔ رایگان APIها:
+
 ۰. **Backfill کامل ۶ ساله متن/وب بدون هزینه (`notebooks/colab_full_backfill.ipynb`):** اجرای `--tiers text,web` به‌صورت سال‌به‌سال (`2020–2025`، **۱۰٬۰۵۰ پست** و **۴٬۲۹۸ مقالهٔ وب** -> **۱۴٬۰۴۰ نقطه در Qdrant**) روی GPU رایگان Colab T4 (`fastembed-gpu`) با ذخیرهٔ خودکار checkpoint روی Google Drive و بازیابی محلی از طریق `backend/scripts/restore_from_colab.py`.
 ۱. **خروجی گرفتن از موارد در انتظار:** دستور `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` فایل‌های JSON سالانهٔ GitHub را بررسی کرده (با فیلتر اختیاری `--years`)، پیش‌فیلترهای هوشمند را اعمال می‌کند و مواردی را که `content_hash` آن‌ها هنوز در جدول `media_cache` نیست خروجی می‌گیرد. هر خط JSONL شامل این فیلدهاست:
 
@@ -155,6 +160,7 @@ flowchart LR
 ---
 
 ## ۵. استخراج‌گرهای جامع محتوا و فیلترینگ هوشمند مدیا
+
 هر رکورد با `type == "message"` به یک سند `EnrichedPost` تبدیل می‌شود:
 
 | نوع / فیلد منبع | قانون تشخیص | استراتژی استخراج و خروجی |
@@ -171,6 +177,7 @@ flowchart LR
 ---
 
 ## ۶. اسکیمای استاندارد (`EnrichedPost`) و هویت در Qdrant
+
 - **نام کالکشن Qdrant:** نسخهٔ مدل Embedding در نام کالکشن درج می‌شود (`QDRANT_COLLECTION_NAME=devtwitter_multilingual_e5_large`) تا ارتقای مدل با Re-index تمیز همراه باشد.
 - **شناسه‌های قطعی و پاکسازی:** شناسهٔ هر نقطه به صورت `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")` ساخته می‌شود. پیش از upsert چانک‌های یک پست ویرایش‌شده یا `is_dirty` (یا هنگام حذف)، تمام نقاط قبلی آن `message_id` از Qdrant حذف می‌شوند.
 
@@ -220,6 +227,7 @@ class EnrichedPost(BaseModel):
 ---
 
 ## ۷. اسکیمای حافظهٔ مکالمه و جداول پایدار (SQLite — منبع واحد حقیقت سمت سرور)
+
 تاریخچهٔ گفتگو **صرفاً در سمت سرور** در SQLite نگهداری و بارگذاری می‌شود (پنجرهٔ لغزان `MAX_HISTORY_TURNS=8`؛ جداول شامل `posts` به همراه `extraction_status`، `url_cache`، `media_cache`، `sync_state`، `chat_sessions`، `chat_messages` با `ON DELETE CASCADE` و `daily_quotas`) و کلاینت‌های عمومی هرگز `chat_history` را در بدنهٔ درخواست ارسال نمی‌کنند.
 
 | جدول (مدل) | ستون‌ها | کاربرد |

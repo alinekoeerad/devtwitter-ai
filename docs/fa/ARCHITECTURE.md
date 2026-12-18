@@ -17,6 +17,7 @@
 # معماری سیستم و طراحی پایپ‌لاین RAG
 
 ## ۱. معماری کلان سیستم (High-Level System Architecture)
+
 این سیستم از یک معماری سرویس‌محور و جداشده (Decoupled) پیروی می‌کند که محور آن یک **FastAPI Core Backend** واحد است و هم **Next.js Web UI** و هم **Telegram Bot** را از طریق HTTP تغذیه می‌کند. Embeddingها **به صورت محلی روی CPU و بدون هزینهٔ API** با `fastembed` (`intfloat/multilingual-e5-large` + `Qdrant/bm25`) محاسبه می‌شوند و لایه‌های LLM/Multimodal از Gemini Flash و ارائه‌دهندگان رایگان سازگار با OpenAI (Groq، OpenRouter `:free`) در کنار حلقهٔ اختیاری Offline GPU Backfill در Kaggle/Colab پشتیبانی می‌کنند.
 
 > [!WARNING]
@@ -85,6 +86,7 @@ flowchart TB
 ## ۲. نرمال‌سازی متن فارسی و Embedding محلی E5
 
 > [!IMPORTANT]
+>
 > - **برابری نرمال‌سازی BM25:** مدل پیش‌فرض `Qdrant/bm25` در `fastembed` قواعد نگارشی زبان فارسی را به صورت بومی یکسان‌سازی نمی‌کند. ماژول `backend/app/utils/persian.py` باید دقیقاً به شکل یکسان هم در **زمان Index** و هم در **زمان Query** پیش از بردارسازی BM25 اجرا شود و در عین حال `clean_text` نمایشی دست‌نخورده بماند.
 > - **انضباط پیشوند E5:** مدل `intfloat/multilingual-e5-large` به پیشوندهای مجزا نیاز دارد. همیشه در زمان Index از `passage_embed(...)` و در زمان Query از `query_embed(...)` در `fastembed` استفاده کنید.
 
@@ -96,6 +98,7 @@ flowchart TB
 ---
 
 ## ۳. سلسله‌مراتب Post-to-Chunk Hierarchy و اتصال Reply Thread
+
 1. **Contextual Header Prefix (فقط در Dense و پرامپت LLM):**
    `[Post #8250 | Date: 2025-01-01 | Tags: #nodejs #vite | Sources: Telegram Post, Web Article]`
    این هدر در **Dense Embeddings** (`passage_embed`) و **پرامپت Generator** قرار می‌گیرد، اما **از ورودی BM25 حذف می‌شود** (فقط متن نرمال‌سازی‌شده، هشتگ‌ها و متن استخراج‌شده به BM25 داده می‌شود تا نویز IDF ایجاد نشود).
@@ -143,6 +146,7 @@ flowchart LR
 
 > [!CAUTION]
 > **کنترل‌های امنیتی، استناد و استریم:**
+>
 > ۱. **گیت امتناع پیش از محبوبیت:** گیت امتناع **پیش از** اعمال بوست `log1p` روی `reaction_score` (با فرمول `reaction_boost_weight * log1p(reaction_score) / 5.0` و پیش‌فرض `REACTION_BOOST_WEIGHT=0.05`) اجرا می‌شود تا پست‌های محبوب نتوانند امتناع را دور بزنند.
 > ۲. **ماشین حالت استریم ارجاعات:** هرگز `[Post #ID]` تاییدنشده به کلاینت ارسال نمی‌شود. بافر **فقط** وقتی `[` با پیشوند `Post #` همراه باشد فعال می‌شود (بنابراین `arr[0]` تاخیر نمی‌خورد)، شناسه‌ها با Whitelist (شامل `cited_post_ids` نوبت‌های قبل در تمام نوبت‌های غیرِ `chitchat` اعم از `retrieve` و `history_only`) بررسی و متن **پاکسازی‌شده** در `ChatMessage` ذخیره می‌شود.
 > ۳. **آگاهی زمانی و Prompt Injection:** تاریخ پست‌ها به پرامپت Generator ارسال می‌شود تا توصیه‌های قدیمی‌تر با تاریخشان ذکر شوند (*"این توصیه مربوط به سال ۲۰۲۱ است"*)؛ متون وب در تگ‌های untrusted-data ایزوله می‌شوند و کلیشهٔ معرفی کانال در هر پیام تکرار نمی‌شود.
@@ -215,6 +219,7 @@ sequenceDiagram
 ---
 
 ## ۷. مشاهده‌پذیری، تاخیر و ارزیابی (Observability, Latency & Evaluation)
+
 - **اهداف TTFT:** در حالت `retrieve` برابر `p50 <= 1.5s` و `p95 <= 3.0s`؛ در حالت `history_only` / `chitchat` برابر `p50 <= 0.8s`.
 - **ردیابی ساختاریافتهٔ پایپ‌لاین:** ثبت زمان‌بندی مراحل (`query_analysis_ms`، `retrieval_ms` شامل Rerank، `ttft_ms` در استریم / `total_ms` در پاسخ هم‌زمان)، تفکیک هزینهٔ چت و Ingestion (`MAX_DAILY_CHAT_COST_USD` / `MAX_DAILY_INGESTION_COST_USD`)، امتیاز برتر Reranker، وضعیت Abstention و `cited_post_ids` تاییدشده (متغیرهای Langfuse در تنظیمات آماده/برنامه‌ریزی شده‌اند).
 - **هارنس ارزیابی آفلاین:** اسکریپت `backend/eval/run_eval.py` یک `--dataset` مشخص (با گزینهٔ `--skip-judge`) را روی دیتاست‌های پایه (`golden_dev.json`: ۵ سؤال، `golden_test.json`: ۶ سؤال شامل حالت‌های ZWNJ و جفت‌های دوزبانه؛ هدف توسعه به `~۲۵` / `~۲۵–۳۵`) ارزیابی کرده و **بازهٔ اطمینان ۹۵٪ ویلسون** را برای `Recall@5`، `Abstention Accuracy` و `Faithfulness` (با LLM-as-a-Judge) به همراه برآورد نقطه‌ای `MRR@5` و `TTFT_ms` (`p50`/`p95`) گزارش می‌دهد.

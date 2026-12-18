@@ -45,6 +45,7 @@
 
 > [!WARNING]
 > **انضباط همزمانی و ذخیره‌سازی:**
+>
 > - **Qdrant:** از همان فاز ۱ با `QDRANT_MODE=server` از طریق `docker-compose.yml` اجرا شود. حالت `QDRANT_MODE=local` قفل تک‌پروسه‌ای دارد.
 > - **SQLite WAL:** اتصال با `PRAGMA journal_mode=WAL;`، `PRAGMA busy_timeout=5000;`، `PRAGMA foreign_keys=ON;` و `PRAGMA synchronous=NORMAL;` فقط روی **دیسک محلی** (هرگز NFS/شبکه) مقداردهی شود و تراکنش‌های نوشتن Ingestion کوتاه و دسته‌ای باشند.
 > - **Telegram Bot:** همیشه از طریق HTTP (`BACKEND_API_URL`) با `X-Bot-Secret` به FastAPI متصل شود و فایل‌های محلی Qdrant/SQLite را مستقیماً باز نکند.
@@ -278,6 +279,7 @@ LANGFUSE_HOST=
 ---
 
 ## ۴. قوانین کدنویسی برای مهندسان و AI Agentها
+
 1. **Strict Async I/O:** در سراسر Backend از `httpx.AsyncClient`، `aiosqlite` و متدهای async کلاینت Qdrant استفاده شود؛ هرگز Event Loop مسدود نشود (استنتاج محلی CPU `fastembed` در مسیرهای API از طریق `asyncio.to_thread` اجرا شود).
 2. **Cache First و تراکنش‌های کوتاه WAL:** پیش از فراخوانی APIهای خارجی، `UrlCache` / `MediaCache` با SHA-256 بررسی شوند و تراکنش‌های نوشتن SQLite کوتاه و دسته‌ای باشند.
 3. **برابری E5 و BM25:** در زمان Index از `passage_embed` و در زمان Query از `query_embed` استفاده شود؛ متن BM25 دقیقاً از `utils/persian.py` (تبدیل ZWNJ به فاصله، حفظ شناسه‌های انگلیسی) عبور کند و هدر متادیتا از ورودی BM25 حذف شود.

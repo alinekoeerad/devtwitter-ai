@@ -15,6 +15,7 @@
 # Data Schema & Universal Content Extraction Specification
 
 ## 1. Source Repository Structure
+
 - **GitHub Repo:** `https://github.com/DevTwitter/devtwitter-data`
 - **Raw File Pattern:** `https://raw.githubusercontent.com/DevTwitter/devtwitter-data/refs/heads/main/{YEAR}.json` (discovered dynamically via `https://api.github.com/repos/DevTwitter/devtwitter-data/contents/`).
 - **Media Base URL:** Read dynamically per JSON file via `"media_domain"` (`https://media.dvtw.ir/`). Full asset URL = `urljoin(media_domain, relative_path)`.
@@ -23,6 +24,7 @@
 ---
 
 ## 2. Universal Ingestion, Offline GPU Backfill & Caching Pipeline
+
 Ingestion (`scripts/run_sync.py`) supports `--dry-run` (reporting full media inventory: item counts, total MB per media type, **filtered vs. actionable counts**, and estimated API cost), `--years`, `--tiers` (e.g., `--tiers text,web` for zero-cost backfill, plus `image`, `audio`, `video`, and `file`), `--limit`, `--verify-query`, `--web-concurrency`, and `--reindex` (re-chunk & re-upsert Qdrant while keeping cached extractions).
 
 ```mermaid
@@ -46,6 +48,7 @@ flowchart LR
 
 > [!WARNING]
 > **Security, Concurrency & Resource Cleanup Rules:**
+>
 > - **SSRF Redirect-Hop Guard:** Fetch with `follow_redirects=False`, allow only `http`/`https` schemes, and manually validate every `Location` redirect hop against private, loopback, link-local, and cloud metadata IP ranges.
 > - **Archive Safety:** Enforce Path Traversal (`..`) checks, max uncompressed size (`10MB`), and max file count (`200`) on `.zip` / `.tar.gz`.
 > - **Gemini Files API Cleanup:** When raw video/audio upload is explicitly enabled, delete temporary uploads from Gemini Files API immediately after extraction.
@@ -54,16 +57,22 @@ flowchart LR
 ---
 
 ## 3. Offline GPU & Full-Archive Colab Backfill (`media_cache_io.py`, `colab_full_backfill.ipynb` & `colab_offline_media_gpu.ipynb`)
+
 To backfill the full archive without exhausting free-tier API quotas:
+
 0. **Zero-Cost Full 6-Year Text/Web Backfill (`notebooks/colab_full_backfill.ipynb`):** Runs `--tiers text,web` year-by-year (`2020–2025`, **10,050 posts** & **4,298 web articles** -> **14,040 Qdrant points**) on Colab T4 GPU (`fastembed-gpu`) with per-year Google Drive auto-checkpointing and resume, then restores locally via `backend/scripts/restore_from_colab.py`.
 1. **Export Pending Manifest:** `python -m scripts.media_cache_io --export-pending media_manifest.jsonl` scans yearly GitHub JSONs (optionally filtered by `--years`), applies smart pre-filters, and exports media items whose `content_hash` is not yet in SQLite `media_cache`. Each JSONL line contains:
+
    ```json
    {"message_id": 8255, "media_url": "https://media.dvtw.ir/photos/...", "media_path": "photos/...", "media_type": "photo", "content_hash": "sha256...", "caption_length": 42}
    ```
+
 2. **Offline GPU Processing (Kaggle / Colab):** `scripts/offline_media_worker.py` (wrapped by `notebooks/colab_offline_media_gpu.ipynb`) reads `media_manifest.jsonl` and runs `faster-whisper` (`large-v3-turbo`) on voice/audio + `ffmpeg`-extracted video soundtracks, and `Qwen2.5-VL-7B-Instruct` (4-bit) on images (`photo`/`image`; video keyframe sampling `fps=1/10 -vframes 3` runs in online `media_extractor.py`), writing `media_cache.jsonl` (including `"message_id"`, required by `--import-cache` to update `posts.media_extractions` and set `is_dirty=True`):
+
    ```json
    {"message_id": 8255, "content_hash": "sha256...", "media_path": "photos/...", "media_type": "photo", "ocr_or_transcript": "...", "summary": "...", "status": "ok", "error_reason": null}
    ```
+
 3. **Import Cache & Mark Dirty:** `python -m scripts.media_cache_io --import-cache media_cache.jsonl` validates records, idempotently upserts them into SQLite `media_cache`, and sets `is_dirty=True` on affected `posts` so `run_sync.py` re-chunks and re-indexes them locally at zero API cost.
 
 ---
@@ -117,6 +126,7 @@ To backfill the full archive without exhausting free-tier API quotas:
 ---
 
 ## 5. Universal Content Extractors & Smart Media Filtering
+
 Every record with `type == "message"` is processed into a unified `EnrichedPost` document:
 
 | Source Field / Type | Detection Rule | Extraction Strategy & Output |
@@ -133,6 +143,7 @@ Every record with `type == "message"` is processed into a unified `EnrichedPost`
 ---
 
 ## 6. Normalized Canonical Schema (`EnrichedPost`) & Qdrant Identity
+
 - **Qdrant Collection Name:** Embeds the embedding model version (`QDRANT_COLLECTION_NAME=devtwitter_multilingual_e5_large`) so model upgrades trigger clean re-indexing.
 - **Deterministic Point IDs & Stale Cleanup:** Point IDs use `uuid5(NAMESPACE, f"{message_id}:{chunk_idx}")`. Before upserting chunks for an edited or `is_dirty` post (or on post deletion), delete all existing Qdrant points matching `message_id`.
 
@@ -174,6 +185,7 @@ class EnrichedPost(BaseModel):
 ---
 
 ## 7. Conversational & Persistent Schema (SQLite — Server-Side Single Source of Truth)
+
 Conversation history is loaded and persisted **strictly server-side** in SQLite (`MAX_HISTORY_TURNS=8` sliding window; tables: `posts` including `extraction_status`, `url_cache`, `media_cache`, `sync_state`, `chat_sessions`, `chat_messages` with `ON DELETE CASCADE`, and `daily_quotas`); public requests never supply `chat_history`.
 
 | Table (Model) | Columns | Purpose |

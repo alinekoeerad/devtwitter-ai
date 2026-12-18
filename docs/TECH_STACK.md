@@ -43,6 +43,7 @@
 
 > [!WARNING]
 > **Concurrency & Storage Discipline:**
+>
 > - **Qdrant:** Use `QDRANT_MODE=server` from Phase 1 via `docker-compose.yml`. `QDRANT_MODE=local` holds a single-process file lock.
 > - **SQLite WAL:** Initialize with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, `PRAGMA foreign_keys=ON;`, and `PRAGMA synchronous=NORMAL;` on **local disk storage only** (never NFS/network filesystems). Keep ingestion write transactions short and batched.
 > - **Telegram Bot:** Always call FastAPI over HTTP (`BACKEND_API_URL`) with `X-Bot-Secret`; never open local Qdrant/SQLite files directly.
@@ -260,6 +261,7 @@ LANGFUSE_HOST=
 ---
 
 ## 4. Coding Rules for Engineering & AI Agents
+
 1. **Strict Async I/O:** Use `httpx.AsyncClient`, `aiosqlite`, and async Qdrant client methods; never block the FastAPI event loop (run local `fastembed` CPU inference via `asyncio.to_thread` in async API routes).
 2. **Cache First & Batched WAL Writes:** Check `UrlCache` / `MediaCache` by SHA-256 before external APIs; keep SQLite ingestion writes short and batched.
 3. **E5 & BM25 Parity:** Use `fastembed` `passage_embed` at index time and `query_embed` at query time; pass BM25 text through `utils/persian.py` (ZWNJ -> space, preserving English identifiers) and exclude the contextual header from BM25.
