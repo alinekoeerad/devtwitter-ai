@@ -32,3 +32,6 @@ data/
 Thumbs.db
 .idea/
 .vscode/
+
+# Personal Tech Hub deployment override (local/server only)
+docker-compose.pth.yml
